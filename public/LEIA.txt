@@ -1,0 +1,1 @@
+Arquivos do jogo que o navegador baixa (página, estilo, mapa).
