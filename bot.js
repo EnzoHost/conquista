@@ -44,7 +44,8 @@ function contexto(p, id) {
     return v;
   };
   const frente = meus.filter(k => inimigos(k).length);
-  return { terr, j, meus, contAlvo, inimigos, pressao, valor, frente };
+  const querDois = !!(o && o.tipo === 'terr2');
+  return { terr, j, meus, contAlvo, inimigos, pressao, valor, frente, querDois };
 }
 
 // Território que mais merece reforço (entre os candidatos)
@@ -90,6 +91,11 @@ function acaoPosicionar(p, id, modo) {
   }
   for (const [c, n] of Object.entries(p.pend.cont)) {
     if (n > 0) return { a: 'posicionar', terr: melhorReforco(cx, TERR_DO_CONT[c]), qtd: n };
+  }
+  if (p.pend.livre > 2 && cx.querDois) {
+    // objetivo "N territórios com 2+": completa os que têm só 1 ponto, guardando 2 para a frente
+    const fracos = cx.meus.filter(k => pontos(cx.terr[k]) < 2).sort((a, b) => cx.pressao(a) - cx.pressao(b));
+    if (fracos.length) return { a: 'posicionar', terr: fracos[0], qtd: 1 };
   }
   if (p.pend.livre > 0) {
     // com o dado multiplicando, juntar tudo num ponto forte rende mais
@@ -163,6 +169,9 @@ function acaoRemanejar(p, id) {
     const o = cx.terr[k];
     let ms = o.s - o.fixS, mt = o.t - o.fixT;
     if (ms + mt >= o.s + o.t) { if (ms > 0) ms--; else mt--; }
+    // quem quer "territórios com 2+" deixa 2 pontos para trás
+    if (cx.querDois && pontos(o) - ms - 2 * mt < 2 && ms > 0 && o.t === 0) ms = Math.min(ms, o.s - 2);
+    if (ms < 0) ms = 0;
     if (ms + mt <= 0) continue;
     const prox = VIZ[k].find(v => meu.has(v) && dist.get(v) === d - 1);
     if (prox) return { a: 'mover', de: k, para: prox, s: ms, tq: mt };

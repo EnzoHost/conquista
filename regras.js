@@ -10,6 +10,15 @@ const PRECO = { quartel: 5000, banco: 8000, fabrica: 10000, tanque: 3000 };
 // extraOrdem: soldados a mais na 1ª rodada para quem joga depois (2º +1×, 3º +2×...)
 // Escolhido em 19/12/2026 após simular 800 partidas: deixa a ordem dos turnos quase justa.
 const ECON = { rendaTerr: 500, rendaBanco: 1000, extraOrdem: 2 };
+// elimTerr: além de eliminar o alvo, controlar este número de territórios (0 = só eliminar)
+// escala: os objetivos de territórios pedem menos quando há mais jogadores (tabelas abaixo;
+// escolhido em 19/12/2026 após simular 1.600 partidas por opção)
+// elimAte: até quantos jogadores o objetivo de eliminar entra no sorteio (8 = sempre)
+const AJUSTE_OBJ = { elimTerr: 0, escala: 1, elimAte: 8, terr2Menos: 0 };
+const META_POR_JOGADORES = {
+  terr: { 3: 30, 4: 27, 5: 24, 6: 22, 7: 20, 8: 20 },
+  terr2: { 3: 18, 4: 16, 5: 14, 6: 12, 7: 11, 8: 10 },
+};
 const NOME_CONSTR = { quartel: 'Quartel', banco: 'Banco', fabrica: 'Fábrica de Tanques' };
 const MAX_TANQUES_RODADA = 2;
 const SIMBOLOS = ['Âncora', 'Estrela', 'Engrenagem', 'Coringa'];
@@ -160,7 +169,8 @@ class Partida {
     this.trocas = 0;
     this.rodada = 1;
     this.vez = 0;
-    for (const j of this.jogadores) { j.opcoes = this.embaralhar(OBJETIVOS.map(o => o.id)).slice(0, 3); this.st(j.id); }
+    const sorteio = OBJETIVOS.filter(o => o.tipo !== 'elim' || n <= AJUSTE_OBJ.elimAte).map(o => o.id);
+    for (const j of this.jogadores) { j.opcoes = this.embaralhar(sorteio.slice()).slice(0, 3); this.st(j.id); }
     this.fase = 'objetivos';
     this.prazo = this.tempoTurno ? Date.now() + Math.max(60, this.tempoTurno) * 1000 : null;
     this.inicioPartida = Date.now();
@@ -550,21 +560,30 @@ class Partida {
     }
   }
 
+  // número pedido pelos objetivos de territórios (pode depender de quantos jogadores há)
+  meta(o) {
+    const n = Math.min(8, Math.max(3, this.jogadores.length));
+    if (!AJUSTE_OBJ.escala || !META_POR_JOGADORES[o.tipo]) return o.n;
+    return META_POR_JOGADORES[o.tipo][n] - (o.tipo === 'terr2' ? AJUSTE_OBJ.terr2Menos : 0);
+  }
+  // alvo eliminado por outra pessoa: o objetivo vira controlar 24 territórios (decisão de 19/12/2026)
+  metaTrocado() { return 24; }
+
   objetivoCumprido(j) {
     if (!j.objetivo) return false;
     const o = OBJETIVOS.find(x => x.id === j.objetivo.id);
     const meus = this.meus(j.id);
     switch (o.tipo) {
       case 'elim':
-        if (j.objetivo.cumprido) return true;
-        return j.objetivo.trocado ? meus.length >= 26 : false;
+        if (j.objetivo.cumprido) return meus.length >= AJUSTE_OBJ.elimTerr;
+        return j.objetivo.trocado ? meus.length >= this.metaTrocado() : false;
       case 'cont': {
         if (!o.conts.every(c => this.controla(j.id, c))) return false;
         const outros = MAPA.CONTINENTES.filter(c => !o.conts.includes(c.id) && this.controla(j.id, c.id));
         return outros.length >= (o.extra || 0);
       }
-      case 'terr': return meus.length >= o.n;
-      case 'terr2': return meus.filter(k => pontos(this.territorios[k]) >= 2).length >= o.n;
+      case 'terr': return meus.length >= this.meta(o);
+      case 'terr2': return meus.filter(k => pontos(this.territorios[k]) >= 2).length >= this.meta(o);
     }
     return false;
   }
@@ -773,10 +792,11 @@ class Partida {
   // ---------- o que cada jogador pode ver ----------
   textoObjetivo(j, oid, alvoId) {
     const o = OBJETIVOS.find(x => x.id === oid);
-    if (o.tipo !== 'elim') return o.texto;
-    if (j.objetivo && j.objetivo.trocado) return 'Controlar 26 territórios (seu alvo foi eliminado por outro jogador)';
+    if (o.tipo !== 'elim') return o.n ? o.texto.replace(String(o.n), String(this.meta(o))) : o.texto;
+    if (j.objetivo && j.objetivo.trocado) return `Controlar ${this.metaTrocado()} territórios (seu alvo foi eliminado por outro jogador)`;
     const alvo = this.jog(alvoId);
-    return `${o.texto}: ${alvo ? alvo.nome : '?'}`;
+    const extra = AJUSTE_OBJ.elimTerr ? ` e controlar ${AJUSTE_OBJ.elimTerr} territórios` : '';
+    return `${o.texto}: ${alvo ? alvo.nome : '?'}${extra}`;
   }
 
   visao(id) {
@@ -840,4 +860,4 @@ function trios(n) {
   return r;
 }
 
-module.exports = { Partida, DADO, PRECO, ECON, OBJETIVOS, SIMBOLOS, NOME_CONSTR, MAX_TANQUES_RODADA, valorTroca, chanceAtaque, trocaValida, aplicarDano, trios, pontos, T, TERR_DO_CONT };
+module.exports = { Partida, DADO, PRECO, ECON, AJUSTE_OBJ, OBJETIVOS, SIMBOLOS, NOME_CONSTR, MAX_TANQUES_RODADA, valorTroca, chanceAtaque, trocaValida, aplicarDano, trios, pontos, T, TERR_DO_CONT };
