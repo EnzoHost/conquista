@@ -57,8 +57,16 @@ function conectar() {
   };
 }
 function enviar(o) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify(o));
-  else aviso('Sem conexão. Tentando de novo…');
+  if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return; }
+  // ainda conectando (o servidor grátis pode estar acordando): manda assim que abrir
+  aviso('Conectando ao servidor… aguarde.', true);
+  const tentar = () => {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify(o));
+    else if (Date.now() - inicio < 70000) setTimeout(tentar, 300);
+    else aviso('Sem conexão com o servidor. Recarregue a página.');
+  };
+  const inicio = Date.now();
+  setTimeout(tentar, 300);
 }
 const acao = (a, extra = {}) => enviar({ ...extra, t: 'acao', a });
 
