@@ -499,7 +499,8 @@ function desenharDados(b, nova) {
 function renderBarra() {
   let h = `<span class="vez">Rodada ${S.rodada}</span><span class="relogio escondida"></span>`;
   for (const j of S.jogadores) {
-    h += `<span class="chip${j.id === S.vez ? ' atual' : ''}${j.eliminado ? ' fora' : ''}" title="${esc(j.nome)}${j.robo ? ' (robô)' : ''}${j.conectado ? '' : ' (saiu: um robô joga por ele)'}">` +
+    const ativo = S.simultaneo ? S.simultaneo.aguardando.includes(j.id) : j.id === S.vez;
+    h += `<span class="chip${ativo ? ' atual' : ''}${j.eliminado ? ' fora' : ''}" title="${esc(j.nome)}${j.robo ? ' (robô)' : ''}${j.conectado ? '' : ' (saiu: um robô joga por ele)'}">` +
       `<span class="bola" style="background:${j.cor}"></span>${j.robo ? '🤖 ' : ''}${esc(j.nome)} · ${j.nTerr}${j.conectado ? '' : ' ⚠'}</span>`;
   }
   if (S.fase === 'jogo' || S.fase === 'fim' || S.fase === 'objetivos') {
@@ -522,7 +523,7 @@ function atualizarRelogio() {
   el.classList.remove('escondida');
   const minha = S.fase === 'objetivos' ? !jogador(eu.id).escolheu : meuTurno();
   el.classList.toggle('urgente', seg <= 15 && minha);
-  el.title = S.fase === 'objetivos' ? 'Tempo para escolher o objetivo' : `Tempo da vez de ${jogador(S.vez).nome}`;
+  el.title = S.fase === 'objetivos' ? 'Tempo para escolher o objetivo' : S.simultaneo ? 'Tempo da 1ª rodada (todos jogam juntos)' : `Tempo da vez de ${jogador(S.vez).nome}`;
   if (minha && seg <= 10 && seg > 0 && seg !== ultimoSegundo) Som.tocar('tique');
   ultimoSegundo = seg;
 }
@@ -546,7 +547,8 @@ function painelVez() {
   if (S.etapa === 'posicionar') {
     const total = pendTotal();
     const conts = Object.entries(S.pend.cont).map(([c, n]) => `${n} só ${nomeContCom(c)}`);
-    h += `<div class="titulo-etapa">Sua vez: posicionar e construir</div>`;
+    h += `<div class="titulo-etapa">${S.simultaneo ? 'Rodada 1: todos jogam ao mesmo tempo' : 'Sua vez: posicionar e construir'}</div>`;
+    if (S.simultaneo) h += '<p class="sub">Ninguém ataca agora. Os outros não veem suas peças até todos clicarem em Pronto.</p>';
     h += `<p>Soldados para posicionar: <b>${total}</b>${conts.length ? ` <span class="sub">(${conts.join(', ')})</span>` : ''}</p>`;
     h += `<p class="sub">Dinheiro: <b style="color:var(--texto)">${reais(me.dinheiro)}</b></p>`;
     if (S.eu.cartas.length >= 5) h += `<p class="erro">Você tem ${S.eu.cartas.length} cartas: troque antes de posicionar.</p>`;
@@ -567,9 +569,7 @@ function painelVez() {
     } else {
       h += '<p class="sub">Toque num território seu para posicionar soldados ou construir.</p>';
     }
-    const ultima = S.rodada === 1;
-    h += `<div class="botoes"><button class="primario" data-x="fimPos"${total > 0 || S.eu.cartas.length >= 5 ? ' disabled' : ''}>${ultima ? 'Mover tropas' : 'Ir para os ataques'}</button></div>`;
-    if (ultima) h += '<p class="sub">Na 1ª rodada ninguém ataca: depois de posicionar, você pode mover tropas e encerrar o turno.</p>';
+    h += `<div class="botoes"><button class="primario" data-x="fimPos"${total > 0 || S.eu.cartas.length >= 5 ? ' disabled' : ''}>${S.simultaneo ? 'Pronto!' : 'Ir para os ataques'}</button></div>`;
   } else if (S.etapa === 'atacar' || S.etapa === 'remanejar') {
     const atacando = S.etapa === 'atacar';
     h += `<div class="titulo-etapa">Sua vez: ${atacando ? 'atacar' : 'remanejar tropas'}</div>`;
@@ -617,7 +617,11 @@ function renderPainel() {
     h += bloco('', `<div class="titulo-etapa">Escolha dos objetivos</div><p class="sub">Aguardando: ${S.jogadores.filter(j => !j.escolheu).map(j => esc(j.nome)).join(', ') || 'ninguém'}</p>`);
   } else if (S.fase === 'jogo') {
     if (meuTurno()) h += painelVez();
-    else {
+    else if (S.simultaneo) {
+      const falta = S.simultaneo.aguardando.map(id => `<span style="color:${jogador(id).cor}">${esc(jogador(id).nome)}</span>`).join(', ');
+      h += bloco('', `<div class="titulo-etapa">Pronto! Esperando os outros</div><p>Faltam: ${falta}</p>` +
+        '<p class="sub">Quando todos terminarem, as peças de todo mundo aparecem juntas e começa a rodada 2, com ataques.</p>');
+    } else {
       const v = jogador(S.vez);
       h += bloco('', `<div class="titulo-etapa">Vez de <span style="color:${v.cor}">${esc(v.nome)}</span></div>` +
         `<p class="sub">${ETAPA[S.etapa] || ''}${v.conectado ? '' : ' · desconectado: a vez passa sozinha em até 1 minuto'}</p>`);
@@ -1034,14 +1038,14 @@ const PASSOS_TUTORIAL = [
   ['Bem-vindo ao Conquista', `<p>Cada jogador tem um <b>objetivo secreto</b> (você escolhe 1 entre 3). Vence quem cumprir o seu primeiro.</p>
     <p>Os objetivos são: dominar continentes, ter muitos territórios, ter territórios bem defendidos ou eliminar um jogador.</p>`],
   ['Seu turno tem 3 etapas', `<ol><li><b>Posicionar:</b> coloque os soldados que recebeu, troque cartas e gaste dinheiro em construções e tanques.</li>
-    <li><b>Atacar:</b> ataque territórios vizinhos quantas vezes quiser. (Na 1ª rodada ninguém ataca.)</li>
+    <li><b>Atacar:</b> ataque territórios vizinhos quantas vezes quiser. (Na 1ª rodada todos posicionam juntos, em segredo, e ninguém ataca.)</li>
     <li><b>Mover:</b> no fim, cada tropa pode andar 1 vez para um vizinho seu.</li></ol>
     <p>O relógio <b>⏱</b> no alto mostra quanto tempo falta. Se acabar, o jogo termina de posicionar por você e passa a vez.</p>`],
   ['Combate: o dado multiplica', `<p><b>Força = dado × pontos de tropa.</b> Soldado vale 1 ponto, tanque vale 2. O dado tem as faces 2, 3, 3, 4, 4, 5.</p>
     <p>Quem tiver mais força vence (empate é da defesa). Quem perde perde todas as tropas da batalha; quem vence perde metade dos pontos do perdedor.</p>
     <p class="sub">Exemplo: 6 contra 3 vence quase sempre. Atacar com o dobro de tropas é o caminho seguro.</p>`],
-  ['Dinheiro e construções', `<p>Toda rodada você recebe <b>R$ 1.000 por território</b>. Uma construção por território:</p>
-    <ul><li><b>⚑ Quartel</b> (R$ 5 mil): +1 soldado por rodada ali.</li><li><b>$ Banco</b> (R$ 8 mil): +R$ 2 mil por rodada.</li>
+  ['Dinheiro e construções', `<p>Toda rodada você recebe <b>R$ 500 por território</b>. Uma construção por território:</p>
+    <ul><li><b>⚑ Quartel</b> (R$ 5 mil): +1 soldado por rodada ali.</li><li><b>$ Banco</b> (R$ 8 mil): +R$ 1.000 por rodada.</li>
     <li><b>⚙ Fábrica</b> (R$ 10 mil): compra tanques (R$ 3 mil, até 2 por rodada).</li></ul>
     <p class="sub">Se o território for conquistado, a construção é destruída.</p>`],
   ['Cartas e continentes', `<p>Conquistou pelo menos 1 território no turno? Ganha uma <b>carta</b>. Três cartas iguais ou diferentes viram soldados extras, cada troca vale mais que a anterior.</p>
