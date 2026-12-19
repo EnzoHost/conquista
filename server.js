@@ -230,6 +230,23 @@ function passoSala(sala, agora) {
     return true;
   }
 
+  if (p.etapa === 'preparo') {
+    // todos jogam juntos: um passo para o primeiro que precisa de ajuda
+    const j = p.jogadores.find(x => x.prep && !x.prep.pronto && (x.robo || fora(x.id) || semTempo));
+    if (!j) return false;
+    const modo = j.robo || fora(j.id) ? 'completo' : 'terminar';
+    if (!j.robo && sala.avisoTempo !== j.id + ':prep') {
+      sala.avisoTempo = j.id + ':prep';
+      p.registrar(modo === 'terminar'
+        ? `O tempo de ${j.nome} acabou: o que faltava foi posicionado.`
+        : `${j.nome} saiu da partida: um robô está posicionando por ${j.nome}.`);
+    }
+    const m = robo.proximaAcao(p, j.id, modo);
+    const erro = m ? p.acao(j.id, m) : 'sem jogada';
+    if (erro) { console.log(`Robô travou na preparação (${erro}) em ${JSON.stringify(m)}.`); p.prepAutomatico(j.id); }
+    return true;
+  }
+
   const j = p.atual;
   let modo = null;
   if (j.robo || fora(j.id)) modo = 'completo';

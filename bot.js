@@ -174,6 +174,12 @@ function proximaAcao(p, id, modo = 'completo') {
   const j = p.jog(id);
   if (!j || j.eliminado) return null;
   if (p.fase === 'objetivos') return j.objetivo ? null : escolherObjetivo(p, id);
+  if (p.fase === 'jogo' && p.etapa === 'preparo') {
+    // 1ª rodada simultânea: decide olhando o próprio rascunho (territórios + o que já pôs)
+    if (!j.prep || j.prep.pronto) return null;
+    const vista = Object.assign(Object.create(p), { territorios: p.vistaTerritorios(id), pend: j.prep.pend });
+    return acaoPosicionar(vista, id, modo);
+  }
   if (p.fase !== 'jogo' || p.atual.id !== id) return null;
   if (p.etapa === 'posicionar') return acaoPosicionar(p, id, modo);
   if (p.etapa === 'atacar') return modo === 'completo' ? acaoAtacar(p, id) : { a: 'fimAtaque' };

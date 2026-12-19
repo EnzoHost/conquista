@@ -6,6 +6,10 @@ const MAPA = require('./public/mapa.js');
 const DADO = [2, 3, 3, 4, 4, 5];
 const CORES = ['#E5484D', '#3E8EF7', '#F5C518', '#46C16B', '#E85DB0', '#F28C28', '#2EC4D6', '#E8E8E8'];
 const PRECO = { quartel: 5000, banco: 8000, fabrica: 10000, tanque: 3000 };
+// renda por rodada (a simulação em ferramentas/simular.js testa outros valores)
+// extraOrdem: soldados a mais na 1ª rodada para quem joga depois (2º +1×, 3º +2×...)
+// Escolhido em 19/12/2026 após simular 800 partidas: deixa a ordem dos turnos quase justa.
+const ECON = { rendaTerr: 500, rendaBanco: 1000, extraOrdem: 2 };
 const NOME_CONSTR = { quartel: 'Quartel', banco: 'Banco', fabrica: 'Fábrica de Tanques' };
 const MAX_TANQUES_RODADA = 2;
 const SIMBOLOS = ['Âncora', 'Estrela', 'Engrenagem', 'Coringa'];
@@ -181,10 +185,145 @@ class Partida {
     if (obj.tipo === 'elim') j.objetivo.alvo = this.alvoDe(j, obj.lado).id;
     if (this.jogadores.every(x => x.objetivo)) {
       this.fase = 'jogo';
-      this.registrar('Todos escolheram. Na 1ª rodada ninguém ataca: só posicionar e construir.');
-      this.comecarTurno();
+      this.comecarPreparo();
     }
     return null;
+  }
+
+  // ---------- 1ª rodada: todos posicionam ao mesmo tempo, em segredo ----------
+  // Cada um monta o seu "rascunho" (j.prep). Ninguém vê o dos outros até todos
+  // ficarem prontos; aí tudo é revelado junto e começa a rodada 2, com ataques.
+  comecarPreparo() {
+    this.etapa = 'preparo';
+    this.vez = 0;
+    for (const [ordem, j] of this.jogadores.entries()) {
+      const meus = this.meus(j.id);
+      const pend = { livre: Math.max(3, Math.floor(meus.length / 2)) + ECON.extraOrdem * ordem, cont: {} };
+      for (const c of MAPA.CONTINENTES) if (this.controla(j.id, c.id)) pend.cont[c.id] = c.bonus;
+      const renda = this.rendaDe(j.id).total;
+      j.dinheiro += renda;
+      j.prep = { pend, add: {}, pronto: false, dinheiroInicio: j.dinheiro };
+    }
+    this.inicioTurno = Date.now();
+    this.prazo = this.tempoTurno ? this.inicioTurno + Math.max(90, this.tempoTurno) * 1000 : null;
+    this.registrar('Rodada 1: todos posicionam ao mesmo tempo, sem ataques. As peças de cada um só aparecem quando todos terminarem.');
+    if (ECON.extraOrdem) {
+      const extras = this.jogadores.slice(1).map((j, i) => `${j.nome} +${ECON.extraOrdem * (i + 1)}`).join(', ');
+      this.registrar(`Para compensar a ordem dos turnos, quem joga depois ganha soldados a mais: ${extras}.`);
+    }
+  }
+
+  // territórios como um jogador os vê durante a preparação: os de verdade + o rascunho dele
+  vistaTerritorios(id) {
+    const j = this.jog(id);
+    if (this.etapa !== 'preparo' || !j || !j.prep) return this.territorios;
+    const r = {};
+    for (const [k, t] of Object.entries(this.territorios)) {
+      const a = j.prep.add[k];
+      r[k] = a ? { ...t, s: t.s + a.s, t: t.t + a.t, c: t.c || a.c, tanqRod: a.t } : t;
+    }
+    return r;
+  }
+
+  validarPreparo(id) {
+    const j = this.jog(id);
+    if (!j || !j.prep || j.eliminado) return 'Você não está na partida';
+    if (j.prep.pronto) return 'Você já está pronto: espere os outros';
+    return null;
+  }
+  addDe(j, tid) { return j.prep.add[tid] || (j.prep.add[tid] = { s: 0, t: 0, c: null }); }
+
+  prepPosicionar(id, tid, qtd) {
+    const e = this.validarPreparo(id); if (e) return e;
+    const j = this.jog(id), t = this.territorios[tid], pend = j.prep.pend;
+    if (!t || t.dono !== id) return 'Escolha um território seu';
+    qtd = inteiro(qtd, 1, 1e7);
+    if (qtd === null) return 'Quantidade inválida';
+    const c = T[tid].cont, doCont = pend.cont[c] || 0;
+    if (qtd > doCont + pend.livre) return 'Você não tem tantos soldados para este território';
+    const usaCont = Math.min(qtd, doCont);
+    if (doCont - usaCont > 0) pend.cont[c] = doCont - usaCont; else delete pend.cont[c];
+    pend.livre -= qtd - usaCont;
+    this.addDe(j, tid).s += qtd;
+    return null;
+  }
+
+  prepConstruir(id, tid, tipo) {
+    const e = this.validarPreparo(id); if (e) return e;
+    if (!NOME_CONSTR[tipo]) return 'Construção desconhecida';
+    const j = this.jog(id), t = this.territorios[tid];
+    if (!t || t.dono !== id) return 'Construa num território seu';
+    if (t.c || (j.prep.add[tid] && j.prep.add[tid].c)) return 'Este território já tem uma construção';
+    if (j.dinheiro < PRECO[tipo]) return 'Dinheiro insuficiente';
+    j.dinheiro -= PRECO[tipo];
+    this.st(id).gasto += PRECO[tipo];
+    this.addDe(j, tid).c = tipo;
+    return null;
+  }
+
+  prepTanque(id, tid, qtd) {
+    const e = this.validarPreparo(id); if (e) return e;
+    const j = this.jog(id), t = this.territorios[tid], a = j.prep.add[tid];
+    if (!t || t.dono !== id || (t.c || (a && a.c)) !== 'fabrica') return 'Tanques só saem de uma Fábrica sua';
+    qtd = inteiro(qtd, 1, MAX_TANQUES_RODADA);
+    if (qtd === null) return 'Quantidade inválida';
+    if ((a ? a.t : 0) + qtd > MAX_TANQUES_RODADA) return `Esta Fábrica faz no máximo ${MAX_TANQUES_RODADA} tanques por rodada`;
+    const custo = PRECO.tanque * qtd;
+    if (j.dinheiro < custo) return 'Dinheiro insuficiente';
+    j.dinheiro -= custo;
+    this.st(id).gasto += custo;
+    this.addDe(j, tid).t += qtd;
+    return null;
+  }
+
+  prepPronto(id) {
+    const e = this.validarPreparo(id); if (e) return e;
+    const j = this.jog(id), falta = this.pendTotalDe(j.prep.pend);
+    if (falta > 0) return `Ainda faltam ${falta} soldados para posicionar`;
+    j.prep.pronto = true;
+    if (this.jogadores.every(x => x.eliminado || x.prep.pronto)) this.revelar();
+    return null;
+  }
+
+  // posiciona o que faltar (tempo acabou ou robô travou) e marca como pronto
+  prepAutomatico(id) {
+    const j = this.jog(id);
+    if (!j || !j.prep || j.prep.pronto) return;
+    for (const [c, n] of Object.entries(j.prep.pend.cont)) {
+      const seus = TERR_DO_CONT[c].filter(k => this.territorios[k].dono === id);
+      this.prepPosicionar(id, seus[this.sortear(seus.length)], n);
+    }
+    const meus = this.meus(id);
+    while (j.prep.pend.livre > 0) this.prepPosicionar(id, meus[this.sortear(meus.length)], 1);
+    this.prepPronto(id);
+  }
+
+  pendTotalDe(pend) { return pend.livre + Object.values(pend.cont).reduce((a, b) => a + b, 0); }
+
+  revelar() {
+    for (const j of this.jogadores) {
+      if (!j.prep) continue;
+      for (const [k, a] of Object.entries(j.prep.add)) {
+        const t = this.territorios[k];
+        t.s += a.s; t.t += a.t;
+        if (a.c) {
+          t.c = a.c;
+          this.registrar(`${j.nome} construiu ${NOME_CONSTR[a.c]} em ${T[k].nome}.`);
+        }
+      }
+      delete j.prep;
+    }
+    this.registrar('Todos terminaram: as peças foram reveladas! Agora valem os ataques.');
+    this.rodada = 2;
+    this.vez = 0;
+    while (this.atual.eliminado) this.vez++;
+    this.comecarTurno();
+  }
+
+  rendaDe(id) {
+    const meus = this.meus(id);
+    const bancos = meus.filter(k => this.territorios[k].c === 'banco').length;
+    return { total: ECON.rendaTerr * meus.length + ECON.rendaBanco * bancos, bancos };
   }
 
   // ---------- turno ----------
@@ -197,13 +336,12 @@ class Partida {
     const meus = this.meus(j.id);
     this.pend = { livre: Math.max(3, Math.floor(meus.length / 2)), cont: {} };
     for (const c of MAPA.CONTINENTES) if (this.controla(j.id, c.id)) this.pend.cont[c.id] = c.bonus;
-    let bancos = 0, quarteis = 0;
+    let quarteis = 0;
     for (const k of meus) {
       const t = this.territorios[k];
       if (t.c === 'quartel') { t.s++; quarteis++; }
-      if (t.c === 'banco') bancos++;
     }
-    const renda = 1000 * meus.length + 2000 * bancos;
+    const renda = this.rendaDe(j.id).total;
     j.dinheiro += renda;
     this.conquistou = false;
     this.etapa = 'posicionar';
@@ -222,6 +360,7 @@ class Partida {
   }
 
   posicionar(id, tid, qtd) {
+    if (this.etapa === 'preparo' && this.fase === 'jogo') return this.prepPosicionar(id, tid, qtd);
     const e = this.validarVez(id, 'posicionar'); if (e) return e;
     if (this.atual.cartas.length >= 5) return 'Com 5 cartas, troque antes de posicionar';
     const t = this.territorios[tid];
@@ -261,6 +400,7 @@ class Partida {
   }
 
   construir(id, tid, tipo) {
+    if (this.etapa === 'preparo' && this.fase === 'jogo') return this.prepConstruir(id, tid, tipo);
     const e = this.validarVez(id, 'posicionar'); if (e) return e;
     if (!NOME_CONSTR[tipo]) return 'Construção desconhecida';
     const t = this.territorios[tid];
@@ -276,6 +416,7 @@ class Partida {
   }
 
   comprarTanque(id, tid, qtd) {
+    if (this.etapa === 'preparo' && this.fase === 'jogo') return this.prepTanque(id, tid, qtd);
     const e = this.validarVez(id, 'posicionar'); if (e) return e;
     const t = this.territorios[tid];
     if (!t || t.dono !== id || t.c !== 'fabrica') return 'Tanques só saem de uma Fábrica sua';
@@ -293,6 +434,7 @@ class Partida {
   }
 
   fimPosicionar(id) {
+    if (this.etapa === 'preparo' && this.fase === 'jogo') return this.prepPronto(id);
     const e = this.validarVez(id, 'posicionar'); if (e) return e;
     if (this.atual.cartas.length >= 5) return 'Com 5 cartas, a troca é obrigatória';
     const falta = this.pendTotal();
@@ -450,6 +592,7 @@ class Partida {
       if (j && !j.objetivo) this.escolherObjetivo(id, 0);
       return;
     }
+    if (this.fase === 'jogo' && this.etapa === 'preparo') return this.prepAutomatico(id);
     if (this.fase !== 'jogo' || this.atual.id !== id) return;
     const j = this.atual;
     if (this.etapa === 'posicionar') {
@@ -544,6 +687,7 @@ class Partida {
     const dou = this.lerLado(m.dou), peco = this.lerLado(m.peco);
     if (!dou || !peco) return 'Proposta inválida';
     if (!dou.din && !dou.terrs.length && !peco.din && !peco.terrs.length) return 'A proposta está vazia';
+    if (this.etapa === 'preparo' && (dou.terrs.length || peco.terrs.length)) return 'Na 1ª rodada só dá para negociar dinheiro; territórios a partir da rodada 2';
     const erro = this.conferirLado(id, dou, peco.terrs.length) || this.conferirLado(m.para, peco, dou.terrs.length);
     if (erro) return erro;
     if (this.propostas.filter(p => p.de === id).length >= 5) return 'Você já tem 5 propostas abertas';
@@ -564,6 +708,7 @@ class Partida {
       return null;
     }
     const e = this.validarNegocio(id, p.de); if (e) return e;
+    if (this.etapa === 'preparo' && (p.dou.terrs.length || p.peco.terrs.length)) return 'Na 1ª rodada só dá para negociar dinheiro; territórios a partir da rodada 2';
     const erro = this.conferirLado(p.de, p.dou, p.peco.terrs.length) || this.conferirLado(p.para, p.peco, p.dou.terrs.length);
     if (erro) return 'O acordo não vale mais: ' + erro;
     this.propostas = this.propostas.filter(x => x !== p);
@@ -638,15 +783,24 @@ class Partida {
     const eu = this.jog(id);
     const fim = this.fase === 'fim';
     const emJogo = this.fase === 'jogo' || fim;
+    // 1ª rodada simultânea: cada um vê só o próprio rascunho; quem não está pronto "tem a vez"
+    const prep = this.fase === 'jogo' && this.etapa === 'preparo';
+    const meuPrep = prep && eu && eu.prep;
+    let vez = emJogo && this.atual ? this.atual.id : null, etapa = this.etapa || null, pend = this.pend;
+    if (prep) {
+      if (meuPrep && !meuPrep.pronto) { vez = id; etapa = 'posicionar'; pend = meuPrep.pend; }
+      else { vez = null; etapa = 'preparo'; pend = { livre: 0, cont: {} }; }
+    }
     return {
       fase: this.fase,
       hostId: this.hostId,
       rodada: this.rodada || 0,
-      vez: emJogo && this.atual ? this.atual.id : null,
-      etapa: this.etapa || null,
-      pend: this.pend,
+      vez,
+      etapa,
+      pend,
+      simultaneo: prep ? { aguardando: this.jogadores.filter(j => j.prep && !j.prep.pronto).map(j => j.id) } : null,
       proximaTroca: valorTroca(this.trocas || 0),
-      territorios: this.territorios,
+      territorios: prep ? this.vistaTerritorios(id) : this.territorios,
       batalha: this.batalha,
       log: this.log.slice(-30),
       chat: this.chat.filter(c => !c.vis || c.vis.includes(id)).slice(-80),
@@ -659,7 +813,9 @@ class Partida {
       duracao: fim && this.inicioPartida ? Math.round((this.fimEm - this.inicioPartida) / 60000) : null,
       vencedor: this.vencedor,
       jogadores: this.jogadores.map(j => ({
-        id: j.id, nome: j.nome, cor: j.cor, dinheiro: j.dinheiro, nCartas: j.cartas.length, robo: !!j.robo,
+        id: j.id, nome: j.nome, cor: j.cor, nCartas: j.cartas.length, robo: !!j.robo,
+        // na preparação, os outros não veem quanto você gastou
+        dinheiro: prep && j.id !== id && j.prep ? j.prep.dinheiroInicio : j.dinheiro,
         eliminado: j.eliminado, conectado: j.conectado, escolheu: !!j.objetivo,
         nTerr: emJogo || this.fase === 'objetivos' ? this.meus(j.id).length : 0,
         objetivo: (fim || j.id === id) && j.objetivo ? this.textoObjetivo(j, j.objetivo.id, j.objetivo.alvo) : null,
@@ -684,4 +840,4 @@ function trios(n) {
   return r;
 }
 
-module.exports = { Partida, DADO, PRECO, OBJETIVOS, SIMBOLOS, NOME_CONSTR, MAX_TANQUES_RODADA, valorTroca, chanceAtaque, trocaValida, aplicarDano, trios, pontos, T, TERR_DO_CONT };
+module.exports = { Partida, DADO, PRECO, ECON, OBJETIVOS, SIMBOLOS, NOME_CONSTR, MAX_TANQUES_RODADA, valorTroca, chanceAtaque, trocaValida, aplicarDano, trios, pontos, T, TERR_DO_CONT };
