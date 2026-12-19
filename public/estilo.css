@@ -102,6 +102,54 @@ h3 { margin: 16px 0 8px; font-size: 15px; }
   pointer-events: none; }
 #toast .grande { font-size: 18px; font-weight: 700; }
 #toast .ganhou { color: var(--ok); } #toast .perdeu { color: var(--perigo); }
+/* sala de espera: robôs e tempo */
+#sala-config { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 4px 0 10px; }
+#sala-config label { flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--fraco); }
+#sala-config select { font: inherit; color: var(--texto); background: #0B1620; border: 1px solid var(--borda); border-radius: 8px; padding: 9px; }
+#sala-jogadores li { display: flex; align-items: center; gap: 6px; }
+#sala-jogadores .tirar { margin-left: auto; padding: 2px 8px; }
+
+/* relógio do turno */
+#barra .relogio { flex: none; font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px; padding: 3px 9px;
+  border-radius: 999px; background: #0B1620; border: 1px solid var(--borda); }
+#barra .relogio.urgente { background: #5A1E1E; border-color: var(--perigo); color: #FFD7D7; animation: pulsar 1s infinite; }
+@keyframes pulsar { 50% { opacity: .65; } }
+
+/* botões extras ao lado do zoom */
+#zoom #btn-rastro, #zoom #btn-som, #zoom #btn-ajuda { position: relative; font-size: 16px; }
+#zoom #btn-rastro.ativo { background: #2F6FD6; border-color: #2F6FD6; }
+#zoom .badge { position: absolute; top: -6px; right: -6px; margin: 0; }
+@media (max-width: 599px) { #zoom { gap: 5px; } #zoom button { width: 34px; height: 34px; font-size: 17px; } #zoom #btn-rastro, #zoom #btn-som, #zoom #btn-ajuda { font-size: 14px; } }
+
+/* setas das últimas jogadas */
+#rastro { pointer-events: none; }
+#rastro .seta path { fill: none; stroke-width: 3.5; stroke-linecap: round; opacity: .95; filter: drop-shadow(0 0 2px #000); }
+#rastro .seta.falhou path { stroke-dasharray: 7 6; opacity: .75; }
+#rastro .seta polygon { filter: drop-shadow(0 0 2px #000); }
+#mapa #rastro .xis { font-size: 15px; font-weight: 900; fill: #FF6B6B; paint-order: stroke; stroke: #0F1C28; stroke-width: 3px; }
+
+/* tutorial */
+#tutorial { position: fixed; inset: 0; z-index: 20; background: #050B12CC; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.tut-caixa { width: 460px; max-width: 100%; max-height: 90vh; overflow-y: auto; background: var(--painel); border: 1px solid var(--borda);
+  border-radius: 16px; padding: 20px 22px; box-shadow: 0 20px 60px #000A; line-height: 1.45; }
+.tut-caixa h3 { margin: 0 0 10px; font-size: 20px; color: var(--destaque); }
+.tut-caixa p, .tut-caixa li { font-size: 14.5px; }
+.tut-caixa ol, .tut-caixa ul { padding-left: 20px; }
+.tut-pontos { display: flex; gap: 6px; justify-content: center; margin: 14px 0 4px; }
+.tut-pontos span { width: 8px; height: 8px; border-radius: 50%; background: var(--borda); }
+.tut-pontos span.on { background: var(--destaque); }
+.tut-caixa .botoes { justify-content: flex-end; }
+.tut-caixa #tut-pular { margin-right: auto; }
+
+/* números da partida */
+.tabela-rolagem { overflow-x: auto; }
+table.stats { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.stats th, table.stats td { padding: 6px 6px; text-align: right; border-bottom: 1px solid var(--borda); white-space: nowrap; }
+table.stats th:first-child, table.stats td:first-child { text-align: left; }
+table.stats th { color: var(--fraco); font-weight: 600; font-size: 12px; }
+table.stats .bola { display: inline-block; vertical-align: middle; margin-right: 6px; }
+ul.destaques { padding-left: 18px; font-size: 13.5px; line-height: 1.5; }
+
 /* negociar */
 #barra .negociar { margin-left: auto; flex: none; padding: 5px 12px; font-size: 13px; font-weight: 600; background: #2F6FD6; border-color: #2F6FD6;
   position: sticky; right: 0; box-shadow: -8px 0 10px #0B1620; }

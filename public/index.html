@@ -31,6 +31,18 @@
     <button id="btn-copiar">Copiar convite</button>
     <h3>Jogadores <span id="sala-n"></span></h3>
     <ul id="sala-jogadores" class="lista"></ul>
+    <div id="sala-config">
+      <button id="btn-robo">🤖 Adicionar robô</button>
+      <label>Tempo por turno
+        <select id="sala-tempo">
+          <option value="60">1 minuto</option>
+          <option value="120">2 minutos</option>
+          <option value="180">3 minutos</option>
+          <option value="300">5 minutos</option>
+          <option value="0">Sem limite</option>
+        </select>
+      </label>
+    </div>
     <button id="btn-comecar" class="primario">Começar partida</button>
     <p id="sala-aviso" class="sub"></p>
     <button id="btn-sair" class="discreto">Sair da sala</button>
@@ -45,6 +57,9 @@
       <button data-z="in" aria-label="Aproximar">+</button>
       <button data-z="out" aria-label="Afastar">−</button>
       <button data-z="reset" aria-label="Ver o mapa todo">⟲</button>
+      <button id="btn-rastro" aria-label="Ver as jogadas desde a sua última vez" title="Jogadas desde a sua última vez">👁<span class="badge" id="b-rastro"></span></button>
+      <button id="btn-som" aria-label="Ligar ou desligar o som" title="Som">🔊</button>
+      <button id="btn-ajuda" aria-label="Como jogar" title="Como jogar">?</button>
     </div>
     <div id="toast" class="escondida"></div>
     <div id="ficha" class="escondida"></div>
@@ -102,6 +117,15 @@
 </aside>
 
 <div id="modal" class="escondida"><div id="modal-caixa"></div></div>
+<div id="tutorial" class="escondida"><div class="tut-caixa">
+  <div id="tut-passo"></div>
+  <div class="tut-pontos" id="tut-pontos"></div>
+  <div class="botoes">
+    <button id="tut-pular" class="discreto">Pular</button>
+    <button id="tut-voltar">Voltar</button>
+    <button id="tut-prox" class="primario">Próximo</button>
+  </div>
+</div></div>
 <div id="aviso" class="escondida"></div>
 
 <script src="mapa-geo.js"></script>

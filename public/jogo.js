@@ -16,6 +16,11 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 
 let ws = null;
 let eu = JSON.parse(sessionStorage.getItem('conquista') || 'null'); // { nome, sala, token, id }
+if (!eu) {
+  // aba nova (ou navegador reaberto) com o link da sala: volta a ser o mesmo jogador
+  const s = new URLSearchParams(location.search).get('sala');
+  if (s) eu = JSON.parse(localStorage.getItem('conquista-eu-' + s.toUpperCase()) || 'null');
+}
 let S = null;
 let sel = { origem: null, alvo: null };
 let qtd = { s: 0, t: 0 };
@@ -25,7 +30,19 @@ let ultimaChave = '';
 let mapaPronto = false;
 let vb = { x: 0, y: 0, w: LARGURA, h: ALTURA };
 
-const salvar = () => sessionStorage.setItem('conquista', JSON.stringify(eu));
+const salvar = () => {
+  sessionStorage.setItem('conquista', JSON.stringify(eu));
+  if (eu && eu.sala && eu.token) localStorage.setItem('conquista-eu-' + eu.sala, JSON.stringify(eu));
+};
+// Cópia de segurança da partida (cifrada pelo servidor). Guarda só as 3 salas mais recentes.
+function guardarCopia(m) {
+  localStorage.setItem('conquista-copia-' + m.sala, JSON.stringify({ versao: m.versao, dados: m.dados, t: Date.now() }));
+  const copias = Object.keys(localStorage).filter(k => k.startsWith('conquista-copia-'))
+    .map(k => [k, (JSON.parse(localStorage.getItem(k) || '{}').t) || 0]).sort((a, b) => b[1] - a[1]);
+  for (const [k] of copias.slice(3)) { localStorage.removeItem(k); localStorage.removeItem('conquista-eu-' + k.slice(16)); }
+}
+const copiaDa = sala => JSON.parse(localStorage.getItem('conquista-copia-' + sala) || 'null');
+function esquecerSala(sala) { localStorage.removeItem('conquista-copia-' + sala); localStorage.removeItem('conquista-eu-' + sala); }
 const jogador = id => S.jogadores.find(j => j.id === id);
 const meuTurno = () => S && S.fase === 'jogo' && eu && S.vez === eu.id;
 const pendTotal = () => S.pend.livre + Object.values(S.pend.cont).reduce((a, b) => a + b, 0);
@@ -44,10 +61,21 @@ function conectar() {
       history.replaceState(null, '', '?sala=' + m.sala);
     } else if (m.t === 'estado') {
       if (batalhaVista === null) batalhaVista = m.s.batalha ? m.s.batalha.seq : 0;
+      m.s.chegou = performance.now();
+      const antes = S;
       S = m.s;
+      sonsDoEstado(antes, S);
       render();
+    } else if (m.t === 'copia') {
+      guardarCopia(m);
     } else if (m.t === 'erro') {
-      if (m.semSala) { eu = null; salvar(); mostrar('inicio'); }
+      if (m.semSala) {
+        // a sala sumiu (o servidor reiniciou): tenta devolver a partida a partir da cópia
+        const c = eu && eu.token && eu.sala && copiaDa(eu.sala);
+        if (c && !m.final) { ws.send(JSON.stringify({ t: 'restaurar', sala: eu.sala, token: eu.token, dados: c.dados })); return; }
+        if (eu && eu.sala) esquecerSala(eu.sala);
+        eu = null; salvar(); mostrar('inicio');
+      }
       mostrarErro(m.msg);
     }
   };
@@ -110,6 +138,12 @@ $('#btn-entrar').onclick = () => {
 };
 $('#codigo').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btn-entrar').click(); });
 $('#btn-comecar').onclick = () => acao('iniciar');
+$('#btn-robo').onclick = () => enviar({ t: 'robo', op: 'add' });
+$('#sala-jogadores').addEventListener('click', e => {
+  const b = e.target.closest('[data-tirar]');
+  if (b) enviar({ t: 'robo', op: 'tirar', id: b.dataset.tirar });
+});
+$('#sala-tempo').onchange = e => acao('config', { tempo: Number(e.target.value) });
 $('#btn-sair').onclick = sairDaSala;
 $('#btn-copiar').onclick = () => {
   const url = location.origin + '/?sala=' + eu.sala;
@@ -117,6 +151,7 @@ $('#btn-copiar').onclick = () => {
   else aviso(url, true);
 };
 function sairDaSala() {
+  if (eu && eu.sala) esquecerSala(eu.sala);
   eu = null; salvar(); S = null; mapaPronto = false;
   history.replaceState(null, '', location.pathname);
   mostrar('inicio');
@@ -126,13 +161,19 @@ function sairDaSala() {
 function renderSala() {
   $('#sala-codigo').textContent = eu.sala;
   $('#sala-n').textContent = `(${S.jogadores.length}/8)`;
-  $('#sala-jogadores').innerHTML = S.jogadores.map(j =>
-    `<li><span class="bola" style="background:${j.cor}"></span>${esc(j.nome)}${j.id === eu.id ? ' (você)' : ''}${j.id === S.hostId ? ' · criou a sala' : ''}</li>`).join('');
   const souHost = S.hostId === eu.id;
+  $('#sala-jogadores').innerHTML = S.jogadores.map(j =>
+    `<li><span class="bola" style="background:${j.cor}"></span>${j.robo ? '🤖 ' : ''}${esc(j.nome)}${j.id === eu.id ? ' (você)' : ''}${j.id === S.hostId ? ' · criou a sala' : ''}` +
+    (j.robo && souHost ? `<button class="discreto tirar" data-tirar="${j.id}" aria-label="Tirar robô">✕</button>` : '') + '</li>').join('');
+  $('#btn-robo').classList.toggle('escondida', !souHost);
+  $('#btn-robo').disabled = S.jogadores.length >= 8;
+  const sel = $('#sala-tempo');
+  sel.value = String(S.tempoTurno);
+  sel.disabled = !souHost;
   $('#btn-comecar').classList.toggle('escondida', !souHost);
   $('#btn-comecar').disabled = S.jogadores.length < 3;
   $('#sala-aviso').textContent = S.jogadores.length < 3
-    ? 'São precisos pelo menos 3 jogadores. Mande o convite para os amigos.'
+    ? 'São precisos pelo menos 3 jogadores. Mande o convite para os amigos ou adicione robôs.'
     : souHost ? 'Tudo pronto. Comece quando todos tiverem entrado.' : 'Aguardando quem criou a sala começar.';
 }
 
@@ -208,7 +249,7 @@ function montarMapa() {
   }
   h += '</g>';
   for (const t of TERRITORIOS) h += `<text class="rotulo" x="${t.x}" y="${t.y + 26}">${esc(t.curto)}</text>`;
-  h += '<g id="nos"></g>';
+  h += '<g id="rastro"></g><g id="nos"></g>';
   svg.innerHTML = h;
   vb = vistaInicial();
   aplicarVB();
@@ -425,6 +466,11 @@ function render() {
   renderModal();
   renderBatalha();
   renderRodape();
+  renderRastro();
+  if (!localStorage.getItem('conquista-tutorial') && $('#tutorial').classList.contains('escondida') && !render.tutorialVisto) {
+    render.tutorialVisto = true;
+    mostrarTutorial(0);
+  }
 }
 
 // Botão no canto de baixo à esquerda: nos ataques leva para o remanejamento; no remanejamento encerra o turno.
@@ -451,17 +497,36 @@ function desenharDados(b, nova) {
 }
 
 function renderBarra() {
-  let h = `<span class="vez">Rodada ${S.rodada}</span>`;
+  let h = `<span class="vez">Rodada ${S.rodada}</span><span class="relogio escondida"></span>`;
   for (const j of S.jogadores) {
-    h += `<span class="chip${j.id === S.vez ? ' atual' : ''}${j.eliminado ? ' fora' : ''}" title="${esc(j.nome)}">` +
-      `<span class="bola" style="background:${j.cor}"></span>${esc(j.nome)} · ${j.nTerr}${j.conectado ? '' : ' ⚠'}</span>`;
+    h += `<span class="chip${j.id === S.vez ? ' atual' : ''}${j.eliminado ? ' fora' : ''}" title="${esc(j.nome)}${j.robo ? ' (robô)' : ''}${j.conectado ? '' : ' (saiu: um robô joga por ele)'}">` +
+      `<span class="bola" style="background:${j.cor}"></span>${j.robo ? '🤖 ' : ''}${esc(j.nome)} · ${j.nTerr}${j.conectado ? '' : ' ⚠'}</span>`;
   }
   if (S.fase === 'jogo' || S.fase === 'fim' || S.fase === 'objetivos') {
     const n = (negAberto() && neg.aba === 'conversa' ? 0 : naoLidas()) + recebidas().length;
     h += `<button class="negociar" title="Negociar">💬<span class="txt"> Negociar</span>${n ? ` <span class="badge">${n}</span>` : ''}</button>`;
   }
   $('#barra').innerHTML = h;
+  atualizarRelogio();
 }
+
+// ---------- relógio do turno ----------
+let ultimoSegundo = null;
+function atualizarRelogio() {
+  const el = document.querySelector('#barra .relogio');
+  if (!el || !S) return;
+  if (S.restante === null || S.restante === undefined || (S.fase !== 'jogo' && S.fase !== 'objetivos')) { el.classList.add('escondida'); return; }
+  const ms = Math.max(0, S.restante - (performance.now() - S.chegou));
+  const seg = Math.ceil(ms / 1000);
+  el.textContent = `⏱ ${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}`;
+  el.classList.remove('escondida');
+  const minha = S.fase === 'objetivos' ? !jogador(eu.id).escolheu : meuTurno();
+  el.classList.toggle('urgente', seg <= 15 && minha);
+  el.title = S.fase === 'objetivos' ? 'Tempo para escolher o objetivo' : `Tempo da vez de ${jogador(S.vez).nome}`;
+  if (minha && seg <= 10 && seg > 0 && seg !== ultimoSegundo) Som.tocar('tique');
+  ultimoSegundo = seg;
+}
+setInterval(atualizarRelogio, 250);
 
 const bloco = (titulo, corpo) => `<div class="bloco">${titulo ? `<h4>${titulo}</h4>` : ''}${corpo}</div>`;
 const passo = (rot, k, v, max) =>
@@ -621,12 +686,35 @@ function renderModal() {
     const v = jogador(S.vencedor.id);
     caixa.innerHTML = `<h3 style="font-size:22px"><span style="color:${v.cor}">${esc(v.nome)}</span> venceu!</h3><p class="sub">${esc(S.vencedor.motivo)}.</p><h3>Objetivos</h3>` +
       S.jogadores.map(j => `<div class="jog"><span class="bola" style="background:${j.cor}"></span><span class="nome"><b>${esc(j.nome)}</b>: ${esc(j.objetivo || '—')}</span></div>`).join('') +
+      telaEstatisticas() +
       '<div class="botoes"><button data-fechar="1">Ver o mapa</button><button class="primario" data-novo="1">Nova partida</button></div>';
     if (!modal.dataset.fechado) modal.classList.remove('escondida');
   } else {
     modal.classList.add('escondida');
   }
 }
+// Números da partida, mostrados no fim
+function telaEstatisticas() {
+  if (!S.stats) return '';
+  const mil = n => n >= 1000 ? 'R$ ' + Math.round(n / 1000) + ' mil' : n ? reais(n) : '—';
+  const linhas = S.jogadores.map(j => {
+    const s = S.stats[j.id] || {};
+    return `<tr><td><span class="bola" style="background:${j.cor}"></span>${esc(j.nome)}</td><td>${j.nTerr}</td><td>${s.conquistas || 0}</td>` +
+      `<td>${s.vitorias || 0}/${s.ataques || 0}</td><td>${s.perdidos || 0}</td><td>${s.baixas || 0}</td><td>${mil(s.gasto || 0)}</td><td>${s.acordos || 0}</td></tr>`;
+  }).join('');
+  const d = S.destaques || {}, nome = id => id ? esc(jogador(id).nome) : 'Neutro';
+  const destaques = [];
+  if (d.maiorBatalha) {
+    const b = d.maiorBatalha;
+    destaques.push(`<b>Maior batalha:</b> ${nome(b.atacante)} × ${nome(b.defensor)} em ${esc(TT[b.para].nome)}, ${b.pontos} pontos de tropa (rodada ${b.rodada}, ${b.venceu ? 'o ataque venceu' : 'a defesa segurou'})`);
+  }
+  if (d.maiorAcordo) destaques.push(`<b>Maior acordo:</b> ${nome(d.maiorAcordo.a)} e ${nome(d.maiorAcordo.b)}, valendo ${mil(d.maiorAcordo.valor)} (rodada ${d.maiorAcordo.rodada})`);
+  destaques.push(`<b>Duração:</b> ${S.rodada} rodadas${S.duracao ? `, ${S.duracao} minutos` : ''}`);
+  return `<h3>Números da partida</h3><div class="tabela-rolagem"><table class="stats"><thead><tr><th>Jogador</th><th title="Territórios no fim">Terr.</th><th>Conquistas</th>` +
+    `<th title="Ataques vencidos / feitos">Ataques</th><th title="Territórios perdidos">Perdeu</th><th title="Pontos de tropa perdidos">Baixas</th><th title="Gasto em construções e tanques">Gasto</th><th>Acordos</th></tr></thead>` +
+    `<tbody>${linhas}</tbody></table></div><ul class="destaques">${destaques.map(x => `<li>${x}</li>`).join('')}</ul>`;
+}
+
 $('#modal').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -805,6 +893,179 @@ const c_eu_mandou = () => Date.now() - ultimoEnvioChat < 3000;
     else acao('responder', { id, aceita: b.dataset.r === 'aceitar' });
   });
 })();
+
+// ---------- sons (sintetizados, sem arquivos) ----------
+const Som = {
+  ctx: null,
+  ligado: localStorage.getItem('conquista-som') !== '0',
+  iniciar() {
+    if (this.ctx) return;
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (C) this.ctx = new C();
+  },
+  nota(freq, ini, dur, tipo = 'sine', vol = 0.18) {
+    const c = this.ctx, t = c.currentTime + ini;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = tipo; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(c.destination);
+    o.start(t); o.stop(t + dur + 0.02);
+  },
+  ruido(ini, dur, vol = 0.25) {
+    const c = this.ctx, t = c.currentTime + ini;
+    const buf = c.createBuffer(1, Math.floor(c.sampleRate * dur), c.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 2;
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = buf; f.type = 'bandpass'; f.frequency.value = 1800 + Math.random() * 1500; g.gain.value = vol;
+    s.connect(f).connect(g).connect(c.destination);
+    s.start(t);
+  },
+  tocar(tipo) {
+    if (!this.ligado || !this.ctx) return;
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+    const n = (...a) => this.nota(...a);
+    switch (tipo) {
+      case 'dado': for (let i = 0; i < 6; i++) this.ruido(i * 0.055 + Math.random() * 0.02, 0.05); break;
+      case 'vitoria': n(523, 0, 0.18, 'triangle'); n(659, 0.1, 0.18, 'triangle'); n(784, 0.2, 0.35, 'triangle'); break;
+      case 'derrota': n(392, 0, 0.2, 'sawtooth', 0.08); n(311, 0.15, 0.35, 'sawtooth', 0.08); break;
+      case 'moeda': n(988, 0, 0.09, 'square', 0.07); n(1319, 0.08, 0.3, 'square', 0.07); break;
+      case 'vez': n(660, 0, 0.25); n(880, 0.14, 0.45); break;
+      case 'msg': n(880, 0, 0.12, 'sine', 0.1); break;
+      case 'tique': n(1500, 0, 0.04, 'square', 0.04); break;
+      case 'fim': [523, 659, 784, 1047].forEach((f, i) => n(f, i * 0.12, 0.4, 'triangle')); break;
+    }
+  },
+};
+// o navegador só libera o som depois de um toque ou clique
+document.addEventListener('pointerdown', () => Som.iniciar(), { once: false, passive: true });
+function atualizarBotaoSom() { $('#btn-som').textContent = Som.ligado ? '🔊' : '🔇'; }
+$('#btn-som').onclick = () => {
+  Som.ligado = !Som.ligado;
+  localStorage.setItem('conquista-som', Som.ligado ? '1' : '0');
+  atualizarBotaoSom();
+  Som.iniciar(); Som.tocar('msg');
+};
+atualizarBotaoSom();
+
+// Toca os sons do que mudou entre dois estados
+function sonsDoEstado(antes, agora) {
+  if (!antes || !eu || antes.fase === 'lobby') return;
+  const b = agora.batalha;
+  if (b && (!antes.batalha || b.seq > antes.batalha.seq)) {
+    Som.tocar('dado');
+    const ganhei = (b.atacante === eu.id && b.vence === 'ataque') || (b.defensor === eu.id && b.vence !== 'ataque');
+    const perdi = (b.atacante === eu.id || b.defensor === eu.id) && !ganhei;
+    if (ganhei) setTimeout(() => Som.tocar('vitoria'), 380);
+    if (perdi) setTimeout(() => Som.tocar('derrota'), 380);
+  }
+  if (agora.fase === 'jogo' && agora.vez === eu.id && antes.vez !== eu.id) Som.tocar('vez');
+  if (agora.fase === 'fim' && antes.fase !== 'fim') Som.tocar(agora.vencedor.id === eu.id ? 'fim' : 'derrota');
+  const ultimo = antes.chat && antes.chat.length ? antes.chat[antes.chat.length - 1].seq : 0;
+  const novas = (agora.chat || []).filter(c => c.seq > ultimo && c.de !== eu.id);
+  if (novas.some(c => c.sis && /^Enviou/.test(c.texto))) Som.tocar('moeda');
+  else if (novas.length) Som.tocar('msg');
+}
+
+// ---------- últimas jogadas no mapa ----------
+// Mostra as setas dos ataques (e trocas) feitos desde que a sua última vez terminou.
+const rastro = { ver: false, chave: () => 'conquista-marco-' + (eu && eu.sala), vezAnterior: null };
+function marcoRastro() {
+  const v = sessionStorage.getItem(rastro.chave());
+  if (v !== null) return Number(v) || 0;
+  // aba nova no meio da partida: considera só a rodada atual como novidade
+  const velhos = (S.rastro || []).filter(r => r.rodada < S.rodada);
+  const m = velhos.length ? velhos[velhos.length - 1].seq : 0;
+  sessionStorage.setItem(rastro.chave(), m);
+  return m;
+}
+function eventosNovos() { return (S.rastro || []).filter(r => r.seq > marcoRastro() && r.j !== eu.id); }
+function renderRastro() {
+  const g = document.getElementById('rastro');
+  if (!g || !S || !S.rastro) return;
+  // minha vez acabou: tudo até aqui já foi visto
+  if (rastro.vezAnterior === eu.id && S.vez !== eu.id) {
+    const max = S.rastro.length ? S.rastro[S.rastro.length - 1].seq : 0;
+    sessionStorage.setItem(rastro.chave(), max);
+    rastro.ver = false;
+  }
+  // começou a minha vez: mostra sozinho o que os outros fizeram
+  if (S.fase === 'jogo' && S.vez === eu.id && rastro.vezAnterior !== eu.id && rastro.vezAnterior !== null && eventosNovos().length) rastro.ver = true;
+  rastro.vezAnterior = S.vez;
+  const evs = eventosNovos();
+  $('#b-rastro').textContent = evs.length && !rastro.ver ? evs.filter(e => e.tipo === 'ataque').length || '' : '';
+  $('#btn-rastro').classList.toggle('ativo', rastro.ver);
+  if (!rastro.ver) { g.innerHTML = ''; return; }
+  let h = '';
+  for (const ev of evs) {
+    const quem = jogador(ev.j), cor = quem ? quem.cor : '#fff';
+    const B = TT[ev.para];
+    if (ev.tipo === 'ataque') {
+      const A = TT[ev.de];
+      const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2, dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy) || 1;
+      const cx = mx - dy * 0.18, cy = my + dx * 0.18;
+      // a ponta para antes do marcador do alvo
+      const ux = (B.x - cx), uy = (B.y - cy), ul = Math.hypot(ux, uy) || 1;
+      const ex = B.x - ux / ul * 17, ey = B.y - uy / ul * 17;
+      const ang = Math.atan2(uy, ux), s = 9;
+      const p1 = `${(ex - Math.cos(ang - 0.45) * s).toFixed(1)},${(ey - Math.sin(ang - 0.45) * s).toFixed(1)}`;
+      const p2 = `${(ex - Math.cos(ang + 0.45) * s).toFixed(1)},${(ey - Math.sin(ang + 0.45) * s).toFixed(1)}`;
+      h += `<g class="seta${ev.ok ? '' : ' falhou'}"><path d="M${A.x},${A.y}Q${cx.toFixed(1)},${cy.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}" stroke="${cor}"/>` +
+        `<polygon points="${ex.toFixed(1)},${ey.toFixed(1)} ${p1} ${p2}" fill="${cor}"/>` +
+        (ev.ok ? '' : `<text x="${ex.toFixed(1)}" y="${(ey - 10).toFixed(1)}" class="xis">✕</text>`) + '</g>';
+      void len;
+    } else if (ev.tipo === 'troca') {
+      h += `<g class="seta"><circle cx="${B.x}" cy="${B.y}" r="21" fill="none" stroke="${cor}" stroke-width="3" stroke-dasharray="4 3"/>` +
+        `<text x="${B.x}" y="${B.y - 24}" class="xis" style="fill:${cor}">⇄</text></g>`;
+    }
+  }
+  g.innerHTML = h;
+}
+$('#btn-rastro').onclick = () => {
+  if (!eventosNovos().length && !rastro.ver) { aviso('Nada aconteceu desde a sua última vez.', true); return; }
+  rastro.ver = !rastro.ver;
+  renderRastro();
+};
+
+// ---------- tutorial ----------
+const PASSOS_TUTORIAL = [
+  ['Bem-vindo ao Conquista', `<p>Cada jogador tem um <b>objetivo secreto</b> (você escolhe 1 entre 3). Vence quem cumprir o seu primeiro.</p>
+    <p>Os objetivos são: dominar continentes, ter muitos territórios, ter territórios bem defendidos ou eliminar um jogador.</p>`],
+  ['Seu turno tem 3 etapas', `<ol><li><b>Posicionar:</b> coloque os soldados que recebeu, troque cartas e gaste dinheiro em construções e tanques.</li>
+    <li><b>Atacar:</b> ataque territórios vizinhos quantas vezes quiser. (Na 1ª rodada ninguém ataca.)</li>
+    <li><b>Mover:</b> no fim, cada tropa pode andar 1 vez para um vizinho seu.</li></ol>
+    <p>O relógio <b>⏱</b> no alto mostra quanto tempo falta. Se acabar, o jogo termina de posicionar por você e passa a vez.</p>`],
+  ['Combate: o dado multiplica', `<p><b>Força = dado × pontos de tropa.</b> Soldado vale 1 ponto, tanque vale 2. O dado tem as faces 2, 3, 3, 4, 4, 5.</p>
+    <p>Quem tiver mais força vence (empate é da defesa). Quem perde perde todas as tropas da batalha; quem vence perde metade dos pontos do perdedor.</p>
+    <p class="sub">Exemplo: 6 contra 3 vence quase sempre. Atacar com o dobro de tropas é o caminho seguro.</p>`],
+  ['Dinheiro e construções', `<p>Toda rodada você recebe <b>R$ 1.000 por território</b>. Uma construção por território:</p>
+    <ul><li><b>⚑ Quartel</b> (R$ 5 mil): +1 soldado por rodada ali.</li><li><b>$ Banco</b> (R$ 8 mil): +R$ 2 mil por rodada.</li>
+    <li><b>⚙ Fábrica</b> (R$ 10 mil): compra tanques (R$ 3 mil, até 2 por rodada).</li></ul>
+    <p class="sub">Se o território for conquistado, a construção é destruída.</p>`],
+  ['Cartas e continentes', `<p>Conquistou pelo menos 1 território no turno? Ganha uma <b>carta</b>. Três cartas iguais ou diferentes viram soldados extras, cada troca vale mais que a anterior.</p>
+    <p>Quem domina um continente inteiro recebe o <b>bônus</b> dele todo turno (o número ao lado do nome do continente no mapa).</p>`],
+  ['Negociar, robôs e atalhos', `<p><b>💬 Negociar:</b> converse, mande dinheiro e proponha trocas de territórios com os outros.</p>
+    <p><b>🤖 Robôs</b> completam a mesa e assumem a vez de quem sair da partida.</p>
+    <p><b>👁</b> mostra o que os outros fizeram desde a sua última vez · <b>🔊</b> liga e desliga o som · <b>?</b> abre esta ajuda.</p>`],
+];
+let passoTut = 0;
+function mostrarTutorial(i = 0) {
+  passoTut = Math.max(0, Math.min(PASSOS_TUTORIAL.length - 1, i));
+  const [titulo, corpo] = PASSOS_TUTORIAL[passoTut];
+  $('#tut-passo').innerHTML = `<h3>${titulo}</h3>${corpo}`;
+  $('#tut-pontos').innerHTML = PASSOS_TUTORIAL.map((_, k) => `<span class="${k === passoTut ? 'on' : ''}"></span>`).join('');
+  $('#tut-voltar').disabled = passoTut === 0;
+  $('#tut-prox').textContent = passoTut === PASSOS_TUTORIAL.length - 1 ? 'Jogar!' : 'Próximo';
+  $('#tutorial').classList.remove('escondida');
+}
+function fecharTutorial() { $('#tutorial').classList.add('escondida'); localStorage.setItem('conquista-tutorial', '1'); }
+$('#tut-prox').onclick = () => passoTut === PASSOS_TUTORIAL.length - 1 ? fecharTutorial() : mostrarTutorial(passoTut + 1);
+$('#tut-voltar').onclick = () => mostrarTutorial(passoTut - 1);
+$('#tut-pular').onclick = fecharTutorial;
+$('#btn-ajuda').onclick = () => mostrarTutorial(0);
+$('#tutorial').addEventListener('click', e => { if (e.target.id === 'tutorial') fecharTutorial(); });
 
 // ---------- início ----------
 if (eu && eu.nome) $('#nome').value = eu.nome;
