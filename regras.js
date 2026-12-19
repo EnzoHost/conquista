@@ -79,6 +79,32 @@ class Partida {
     this.seqMsg = 0;
     this.propostas = [];  // { id, de, para, dou: {din, terrs}, peco: {din, terrs}, nota }
     this.seqProp = 0;
+    this.tempoTurno = 120; // segundos por turno (0 = sem limite); quem cria a sala escolhe
+    this.prazo = null;     // quando acaba o tempo da vez (ms)
+    this.stats = {};       // números de cada jogador para a tela final
+    this.destaques = { maiorBatalha: null, maiorAcordo: null };
+    this.rastro = [];      // últimas jogadas, para desenhar no mapa
+    this.seqRastro = 0;
+    this.versao = 0;       // sobe a cada mudança (usado nas cópias de segurança)
+  }
+
+  // ---------- cópia de segurança ----------
+  paraJSON() { const o = { ...this }; delete o.rand; return o; }
+  static deJSON(o, rand = Math.random) { const p = new Partida(rand); Object.assign(p, o); return p; }
+
+  marcar(ev) {
+    this.rastro.push({ seq: ++this.seqRastro, rodada: this.rodada, ...ev });
+    if (this.rastro.length > 80) this.rastro.shift();
+  }
+  st(id) { return this.stats[id] || (this.stats[id] = { conquistas: 0, ataques: 0, vitorias: 0, perdidos: 0, eliminou: 0, gasto: 0, enviado: 0, recebido: 0, acordos: 0, baixas: 0 }); }
+
+  configurar(id, tempo) {
+    if (this.fase !== 'lobby') return 'A partida já começou';
+    if (id !== this.hostId) return 'Só quem criou a sala muda isso';
+    tempo = Number(tempo);
+    if (![0, 60, 120, 180, 300].includes(tempo)) return 'Tempo inválido';
+    this.tempoTurno = tempo;
+    return null;
   }
 
   sortear(n) { return Math.floor(this.rand() * n); }
@@ -94,12 +120,12 @@ class Partida {
   pendTotal() { return this.pend.livre + Object.values(this.pend.cont).reduce((a, b) => a + b, 0); }
 
   // ---------- sala ----------
-  adicionarJogador(id, nome) {
+  adicionarJogador(id, nome, robo = false) {
     if (this.fase !== 'lobby') return 'A partida já começou';
     if (this.jogadores.length >= 8) return 'Sala cheia (máximo 8 jogadores)';
     const usadas = new Set(this.jogadores.map(j => j.cor));
     const cor = CORES.find(c => !usadas.has(c));
-    this.jogadores.push({ id, nome, cor, dinheiro: 0, cartas: [], opcoes: [], objetivo: null, eliminado: false, conectado: true });
+    this.jogadores.push({ id, nome, cor, dinheiro: 0, cartas: [], opcoes: [], objetivo: null, eliminado: false, conectado: true, robo });
     if (!this.hostId) this.hostId = id;
     return null;
   }
@@ -130,8 +156,10 @@ class Partida {
     this.trocas = 0;
     this.rodada = 1;
     this.vez = 0;
-    for (const j of this.jogadores) j.opcoes = this.embaralhar(OBJETIVOS.map(o => o.id)).slice(0, 3);
+    for (const j of this.jogadores) { j.opcoes = this.embaralhar(OBJETIVOS.map(o => o.id)).slice(0, 3); this.st(j.id); }
     this.fase = 'objetivos';
+    this.prazo = this.tempoTurno ? Date.now() + Math.max(60, this.tempoTurno) * 1000 : null;
+    this.inicioPartida = Date.now();
     this.registrar('A partida começou! Cada jogador escolhe o seu objetivo secreto.');
     return null;
   }
@@ -180,6 +208,7 @@ class Partida {
     this.conquistou = false;
     this.etapa = 'posicionar';
     this.inicioTurno = Date.now();
+    this.prazo = this.tempoTurno ? this.inicioTurno + this.tempoTurno * 1000 : null;
     let txt = `Rodada ${this.rodada}: vez de ${j.nome}. Recebe ${this.pendTotal()} soldados e ${reais(renda)}`;
     if (quarteis) txt += ` (+${quarteis} dos quartéis)`;
     this.registrar(txt + '.');
@@ -240,6 +269,7 @@ class Partida {
     const j = this.atual;
     if (j.dinheiro < PRECO[tipo]) return 'Dinheiro insuficiente';
     j.dinheiro -= PRECO[tipo];
+    this.st(id).gasto += PRECO[tipo];
     t.c = tipo;
     this.registrar(`${j.nome} construiu ${NOME_CONSTR[tipo]} em ${T[tid].nome}.`);
     return null;
@@ -255,6 +285,7 @@ class Partida {
     const j = this.atual, custo = PRECO.tanque * qtd;
     if (j.dinheiro < custo) return 'Dinheiro insuficiente';
     j.dinheiro -= custo;
+    this.st(id).gasto += custo;
     t.t += qtd;
     t.tanqRod += qtd;
     this.registrar(`${j.nome} comprou ${qtd} tanque${qtd > 1 ? 's' : ''} em ${T[tid].nome}.`);
@@ -306,6 +337,19 @@ class Partida {
       this.registrar(`${j.nome} atacou ${T[para].nome} e perdeu (${fA} × ${fD}).`);
     }
     this.batalha = b;
+    // estatísticas e rastro
+    const sa = this.st(id);
+    sa.ataques++;
+    sa.baixas += b.perdaA.s + 2 * b.perdaA.t;
+    if (ataqueVence) { sa.vitorias++; sa.conquistas++; }
+    if (b.defensor) {
+      const sd = this.st(b.defensor);
+      sd.baixas += b.perdaD.s + 2 * b.perdaD.t;
+      if (ataqueVence) sd.perdidos++;
+    }
+    const tam = pA + pD, mb = this.destaques.maiorBatalha;
+    if (!mb || tam > mb.pontos) this.destaques.maiorBatalha = { pontos: tam, atacante: id, defensor: b.defensor, para, venceu: ataqueVence, rodada: this.rodada };
+    this.marcar({ tipo: 'ataque', j: id, de, para, ok: ataqueVence });
     return null;
   }
 
@@ -355,6 +399,7 @@ class Partida {
     vitima.eliminado = true;
     autor.cartas.push(...vitima.cartas);
     vitima.cartas = [];
+    this.st(autor.id).eliminou++;
     this.registrar(`${vitima.nome} foi eliminado por ${autor.nome}!`);
     for (const j of this.jogadores) {
       if (j.objetivo && j.objetivo.alvo === vitima.id) {
@@ -392,6 +437,8 @@ class Partida {
 
   terminar(j, motivo) {
     this.fase = 'fim';
+    this.prazo = null;
+    this.fimEm = Date.now();
     this.vencedor = { id: j.id, motivo };
     this.registrar(`${j.nome} venceu: ${motivo}!`);
   }
@@ -458,6 +505,9 @@ class Partida {
     if (valor === null) return 'Valor inválido';
     if (eu.dinheiro < valor) return 'Você não tem esse dinheiro';
     eu.dinheiro -= valor; outro.dinheiro += valor;
+    this.st(id).enviado += valor; this.st(para).recebido += valor;
+    this.anotarAcordo(valor, id, para);
+    this.marcar({ tipo: 'envio', j: id, para: outro.id, valor, vis: [id, para] });
     this.registrar(`${eu.nome} enviou ${reais(valor)} para ${outro.nome}.`);
     nota = String(nota || '').replace(/\s+/g, ' ').trim().slice(0, 200);
     this.mensagem(id, [id, para], `Enviou ${reais(valor)}${nota ? ' — acordo: ' + nota : ''}`, true);
@@ -525,9 +575,20 @@ class Partida {
     });
     passar(p.dou.terrs, b.id);
     passar(p.peco.terrs, a.id);
+    this.st(a.id).acordos++; this.st(b.id).acordos++;
+    this.st(a.id).enviado += p.dou.din; this.st(b.id).recebido += p.dou.din;
+    this.st(b.id).enviado += p.peco.din; this.st(a.id).recebido += p.peco.din;
+    this.anotarAcordo(p.dou.din + p.peco.din + 5000 * (p.dou.terrs.length + p.peco.terrs.length), a.id, b.id);
+    for (const t of p.dou.terrs) this.marcar({ tipo: 'troca', j: b.id, para: t });
+    for (const t of p.peco.terrs) this.marcar({ tipo: 'troca', j: a.id, para: t });
     this.registrar(`Acordo: ${a.nome} deu ${this.descreverLado(p.dou)} para ${b.nome} em troca de ${this.descreverLado(p.peco)}.`);
     this.mensagem(id, [p.de, p.para], 'Aceitou a proposta', true);
     return null;
+  }
+
+  anotarAcordo(valor, a, b) {
+    const m = this.destaques.maiorAcordo;
+    if (!m || valor > m.valor) this.destaques.maiorAcordo = { valor, a, b, rodada: this.rodada };
   }
 
   cancelarProposta(id, pid) {
@@ -556,10 +617,11 @@ class Partida {
       propor: () => this.propor(id, m),
       responder: () => this.responder(id, m.id, !!m.aceita),
       cancelarProposta: () => this.cancelarProposta(id, m.id),
+      config: () => this.configurar(id, m.tempo),
     }[m && m.a];
     if (!f) return 'Ação desconhecida';
     const erro = f();
-    if (!erro) this.verificarVitoria();
+    if (!erro) { this.versao++; this.verificarVitoria(); }
     return erro;
   }
 
@@ -589,9 +651,15 @@ class Partida {
       log: this.log.slice(-30),
       chat: this.chat.filter(c => !c.vis || c.vis.includes(id)).slice(-80),
       propostas: this.propostas.filter(p => p.de === id || p.para === id),
+      tempoTurno: this.tempoTurno,
+      restante: this.prazo && (this.fase === 'jogo' || this.fase === 'objetivos') ? Math.max(0, this.prazo - Date.now()) : null,
+      rastro: this.rastro.filter(r => !r.vis || r.vis.includes(id)).map(({ vis, ...r }) => r),
+      stats: fim ? this.stats : null,
+      destaques: fim ? this.destaques : null,
+      duracao: fim && this.inicioPartida ? Math.round((this.fimEm - this.inicioPartida) / 60000) : null,
       vencedor: this.vencedor,
       jogadores: this.jogadores.map(j => ({
-        id: j.id, nome: j.nome, cor: j.cor, dinheiro: j.dinheiro, nCartas: j.cartas.length,
+        id: j.id, nome: j.nome, cor: j.cor, dinheiro: j.dinheiro, nCartas: j.cartas.length, robo: !!j.robo,
         eliminado: j.eliminado, conectado: j.conectado, escolheu: !!j.objetivo,
         nTerr: emJogo || this.fase === 'objetivos' ? this.meus(j.id).length : 0,
         objetivo: (fim || j.id === id) && j.objetivo ? this.textoObjetivo(j, j.objetivo.id, j.objetivo.alvo) : null,
@@ -616,4 +684,4 @@ function trios(n) {
   return r;
 }
 
-module.exports = { Partida, DADO, PRECO, OBJETIVOS, SIMBOLOS, NOME_CONSTR, valorTroca, chanceAtaque, trocaValida, aplicarDano };
+module.exports = { Partida, DADO, PRECO, OBJETIVOS, SIMBOLOS, NOME_CONSTR, MAX_TANQUES_RODADA, valorTroca, chanceAtaque, trocaValida, aplicarDano, trios, pontos, T, TERR_DO_CONT };
