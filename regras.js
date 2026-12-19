@@ -9,7 +9,9 @@ const PRECO = { quartel: 5000, banco: 8000, fabrica: 10000, tanque: 3000 };
 // renda por rodada (a simulação em ferramentas/simular.js testa outros valores)
 // extraOrdem: soldados a mais na 1ª rodada para quem joga depois (2º +1×, 3º +2×...)
 // Escolhido em 19/12/2026 após simular 800 partidas: deixa a ordem dos turnos quase justa.
-const ECON = { rendaTerr: 500, rendaBanco: 1000, extraOrdem: 2 };
+// extraOrdem null = usa a tabela EXTRA_POR_JOGADORES (decidido em 19/12/2026 simulando de 3 a 8 jogadores)
+const ECON = { rendaTerr: 500, rendaBanco: 1000, extraOrdem: null };
+const EXTRA_POR_JOGADORES = { 3: 4, 4: 2, 5: 1, 6: 1, 7: 1, 8: 1 };
 // elimTerr: além de eliminar o alvo, controlar este número de territórios (0 = só eliminar)
 // escala: os objetivos de territórios pedem menos quando há mais jogadores (tabelas abaixo;
 // escolhido em 19/12/2026 após simular 1.600 partidas por opção)
@@ -206,9 +208,10 @@ class Partida {
   comecarPreparo() {
     this.etapa = 'preparo';
     this.vez = 0;
+    const extra = this.extraOrdem();
     for (const [ordem, j] of this.jogadores.entries()) {
       const meus = this.meus(j.id);
-      const pend = { livre: Math.max(3, Math.floor(meus.length / 2)) + ECON.extraOrdem * ordem, cont: {} };
+      const pend = { livre: Math.max(3, Math.floor(meus.length / 2)) + extra * ordem, cont: {} };
       for (const c of MAPA.CONTINENTES) if (this.controla(j.id, c.id)) pend.cont[c.id] = c.bonus;
       const renda = this.rendaDe(j.id).total;
       j.dinheiro += renda;
@@ -217,13 +220,19 @@ class Partida {
     this.inicioTurno = Date.now();
     this.prazo = this.tempoTurno ? this.inicioTurno + Math.max(90, this.tempoTurno) * 1000 : null;
     this.registrar('Rodada 1: todos posicionam ao mesmo tempo, sem ataques. As peças de cada um só aparecem quando todos terminarem.');
-    if (ECON.extraOrdem) {
-      const extras = this.jogadores.slice(1).map((j, i) => `${j.nome} +${ECON.extraOrdem * (i + 1)}`).join(', ');
+    if (extra) {
+      const extras = this.jogadores.slice(1).map((j, i) => `${j.nome} +${extra * (i + 1)}`).join(', ');
       this.registrar(`Para compensar a ordem dos turnos, quem joga depois ganha soldados a mais: ${extras}.`);
     }
   }
 
   // territórios como um jogador os vê durante a preparação: os de verdade + o rascunho dele
+  // soldados a mais por posição na ordem dos turnos, na 1ª rodada
+  extraOrdem() {
+    if (ECON.extraOrdem !== null) return ECON.extraOrdem;
+    return EXTRA_POR_JOGADORES[Math.min(8, Math.max(3, this.jogadores.length))];
+  }
+
   vistaTerritorios(id) {
     const j = this.jog(id);
     if (this.etapa !== 'preparo' || !j || !j.prep) return this.territorios;
