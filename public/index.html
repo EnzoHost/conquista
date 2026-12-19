@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0F1C28">
+<title>Conquista</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+
+<section id="tela-inicio" class="tela centro">
+  <div class="cartao">
+    <h1>Conquista</h1>
+    <p class="sub">Domine o mundo com estratégia, não com sorte. 3 a 8 jogadores.</p>
+    <label>Seu nome<input id="nome" maxlength="16" autocomplete="nickname" placeholder="Ana"></label>
+    <button id="btn-criar" class="primario">Criar sala</button>
+    <div class="ou">ou entre numa sala</div>
+    <div class="linha">
+      <input id="codigo" maxlength="4" placeholder="ABCD" autocapitalize="characters">
+      <button id="btn-entrar">Entrar</button>
+    </div>
+    <p id="erro-inicio" class="erro"></p>
+  </div>
+</section>
+
+<section id="tela-sala" class="tela centro escondida">
+  <div class="cartao">
+    <p class="sub">Código da sala</p>
+    <div id="sala-codigo" class="codigo-grande"></div>
+    <button id="btn-copiar">Copiar convite</button>
+    <h3>Jogadores <span id="sala-n"></span></h3>
+    <ul id="sala-jogadores" class="lista"></ul>
+    <button id="btn-comecar" class="primario">Começar partida</button>
+    <p id="sala-aviso" class="sub"></p>
+    <button id="btn-sair" class="discreto">Sair da sala</button>
+  </div>
+</section>
+
+<section id="tela-jogo" class="tela escondida">
+  <header id="barra"></header>
+  <div id="area-mapa">
+    <svg id="mapa" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="zoom">
+      <button data-z="in" aria-label="Aproximar">+</button>
+      <button data-z="out" aria-label="Afastar">−</button>
+      <button data-z="reset" aria-label="Ver o mapa todo">⟲</button>
+    </div>
+    <div id="toast" class="escondida"></div>
+    <div id="ficha" class="escondida"></div>
+    <div id="rodape-mapa">
+      <button id="btn-encerrar" class="primario escondida"></button>
+      <div id="dados" class="escondida"></div>
+    </div>
+  </div>
+  <aside id="painel"></aside>
+</section>
+
+<!-- Negociar: conversa, enviar dinheiro, propor troca e propostas -->
+<aside id="negocio" class="escondida">
+  <header class="neg-topo">
+    <b>Negociar</b>
+    <button id="neg-fechar" class="discreto" aria-label="Fechar">✕</button>
+  </header>
+  <nav class="neg-abas">
+    <button data-aba="conversa" class="ativa">Conversa <span class="badge" id="b-conversa"></span></button>
+    <button data-aba="dinheiro">Enviar dinheiro</button>
+    <button data-aba="troca">Propor troca</button>
+    <button data-aba="propostas">Propostas <span class="badge" id="b-propostas"></span></button>
+  </nav>
+
+  <section class="neg-aba" id="aba-conversa">
+    <div id="chat-lista"></div>
+    <div class="chat-envio">
+      <select id="chat-para"></select>
+      <input id="chat-texto" maxlength="200" placeholder="Escreva uma mensagem" autocomplete="off">
+      <button id="chat-enviar" class="primario">Enviar</button>
+    </div>
+  </section>
+
+  <section class="neg-aba escondida" id="aba-dinheiro">
+    <label>Para quem<select id="din-para"></select></label>
+    <label>Valor (R$)<input id="din-valor" type="number" min="1000" step="1000" value="5000"></label>
+    <div class="botoes"><button data-mais="1000">+1.000</button><button data-mais="5000">+5.000</button><button data-mais="10000">+10.000</button></div>
+    <label>Acordo (opcional)<input id="din-nota" maxlength="200" placeholder="Ex.: para não me atacar por 2 rodadas"></label>
+    <p class="sub" id="din-saldo"></p>
+    <button id="din-enviar" class="primario">Enviar dinheiro</button>
+  </section>
+
+  <section class="neg-aba escondida" id="aba-troca">
+    <label>Com quem<select id="tr-para"></select></label>
+    <div class="tr-lados">
+      <div><h4>Você dá</h4><label>Dinheiro (R$)<input id="tr-dou-din" type="number" min="0" step="1000" value="0"></label><div class="tr-terrs" id="tr-dou"></div></div>
+      <div><h4>Você pede</h4><label>Dinheiro (R$)<input id="tr-peco-din" type="number" min="0" step="1000" value="0"></label><div class="tr-terrs" id="tr-peco"></div></div>
+    </div>
+    <label>Acordo (opcional)<input id="tr-nota" maxlength="200" placeholder="Ex.: e você não ataca a Europa até a rodada 6"></label>
+    <p class="sub">Territórios vão com as tropas e a construção que tiverem. Nada muda até o outro jogador aceitar.</p>
+    <button id="tr-propor" class="primario">Enviar proposta</button>
+  </section>
+
+  <section class="neg-aba escondida" id="aba-propostas"><div id="prop-lista"></div></section>
+</aside>
+
+<div id="modal" class="escondida"><div id="modal-caixa"></div></div>
+<div id="aviso" class="escondida"></div>
+
+<script src="mapa-geo.js"></script>
+<script src="mapa.js"></script>
+<script src="jogo.js"></script>
+</body>
+</html>
