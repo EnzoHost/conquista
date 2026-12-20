@@ -10,7 +10,9 @@ const PRECO = { quartel: 5000, banco: 8000, fabrica: 10000, tanque: 3000 };
 // extraOrdem: soldados a mais na 1ª rodada para quem joga depois (2º +1×, 3º +2×...)
 // Escolhido em 19/12/2026 após simular 800 partidas: deixa a ordem dos turnos quase justa.
 // extraOrdem null = usa a tabela EXTRA_POR_JOGADORES (decidido em 19/12/2026 simulando de 3 a 8 jogadores)
-const ECON = { rendaTerr: 500, rendaBanco: 1000, extraOrdem: null };
+// extraOrdem -1 (19/12/2026): com todos posicionando juntos a cada rodada, quem ataca por último
+// leva vantagem; então na 1ª rodada quem joga ANTES ganha soldados a mais (1º +n-1 ... último +0).
+const ECON = { rendaTerr: 500, rendaBanco: 1000, extraOrdem: -1, rodizio: 0 };
 const EXTRA_POR_JOGADORES = { 3: 4, 4: 2, 5: 1, 6: 1, 7: 1, 8: 1 };
 // elimTerr: além de eliminar o alvo, controlar este número de territórios (0 = só eliminar)
 // escala: os objetivos de territórios pedem menos quando há mais jogadores (tabelas abaixo;
@@ -202,27 +204,39 @@ class Partida {
     return null;
   }
 
-  // ---------- 1ª rodada: todos posicionam ao mesmo tempo, em segredo ----------
-  // Cada um monta o seu "rascunho" (j.prep). Ninguém vê o dos outros até todos
-  // ficarem prontos; aí tudo é revelado junto e começa a rodada 2, com ataques.
+  // ---------- começo de cada rodada: todos posicionam ao mesmo tempo, em segredo ----------
+  // Cada um monta o seu "rascunho" (j.prep): soldados, construções, tanques e troca de cartas.
+  // Ninguém vê o dos outros até todos ficarem prontos; aí tudo é revelado junto e começam
+  // os turnos de ataque, na ordem. Na rodada 1 só há a preparação (ninguém ataca).
   comecarPreparo() {
     this.etapa = 'preparo';
     this.vez = 0;
-    const extra = this.extraOrdem();
+    const primeira = this.rodada === 1;
+    const extra = primeira ? this.extraOrdem() : 0;
+    let quarteis = 0;
     for (const [ordem, j] of this.jogadores.entries()) {
+      if (j.eliminado) { delete j.prep; continue; }
       const meus = this.meus(j.id);
-      const pend = { livre: Math.max(3, Math.floor(meus.length / 2)) + extra * ordem, cont: {} };
+      for (const k of meus) if (this.territorios[k].c === 'quartel') { this.territorios[k].s++; quarteis++; }
+      // extra positivo: quem joga depois ganha mais; negativo: quem joga antes ganha mais
+      const pos = extra >= 0 ? ordem : this.jogadores.length - 1 - ordem;
+      const pend = { livre: Math.max(3, Math.floor(meus.length / 2)) + Math.abs(extra) * pos, cont: {} };
       for (const c of MAPA.CONTINENTES) if (this.controla(j.id, c.id)) pend.cont[c.id] = c.bonus;
       const renda = this.rendaDe(j.id).total;
       j.dinheiro += renda;
       j.prep = { pend, add: {}, pronto: false, dinheiroInicio: j.dinheiro };
     }
+    for (const t of Object.values(this.territorios)) { t.fixS = 0; t.fixT = 0; t.tanqRod = 0; }
     this.inicioTurno = Date.now();
     this.prazo = this.tempoTurno ? this.inicioTurno + Math.max(90, this.tempoTurno) * 1000 : null;
-    this.registrar('Rodada 1: todos posicionam ao mesmo tempo, sem ataques. As peças de cada um só aparecem quando todos terminarem.');
+    this.registrar(primeira
+      ? 'Rodada 1: todos posicionam ao mesmo tempo, sem ataques. As peças de cada um só aparecem quando todos terminarem.'
+      : `Rodada ${this.rodada}: todos recebem soldados e dinheiro e posicionam ao mesmo tempo${quarteis ? ` (os quartéis deram +${quarteis})` : ''}.`);
     if (extra) {
-      const extras = this.jogadores.slice(1).map((j, i) => `${j.nome} +${extra * (i + 1)}`).join(', ');
-      this.registrar(`Para compensar a ordem dos turnos, quem joga depois ganha soldados a mais: ${extras}.`);
+      const n = this.jogadores.length;
+      const bonus = (i) => Math.abs(extra) * (extra >= 0 ? i : n - 1 - i);
+      const extras = this.jogadores.map((j, i) => ({ j, b: bonus(i) })).filter(x => x.b).map(x => `${x.j.nome} +${x.b}`).join(', ');
+      this.registrar(`Para compensar a ordem dos turnos, quem ataca ${extra >= 0 ? 'depois' : 'antes'} ganha soldados a mais: ${extras}.`);
     }
   }
 
@@ -298,6 +312,7 @@ class Partida {
   prepPronto(id) {
     const e = this.validarPreparo(id); if (e) return e;
     const j = this.jog(id), falta = this.pendTotalDe(j.prep.pend);
+    if (j.cartas.length >= 5) return 'Com 5 cartas, a troca é obrigatória';
     if (falta > 0) return `Ainda faltam ${falta} soldados para posicionar`;
     j.prep.pronto = true;
     if (this.jogadores.every(x => x.eliminado || x.prep.pronto)) this.revelar();
@@ -308,6 +323,10 @@ class Partida {
   prepAutomatico(id) {
     const j = this.jog(id);
     if (!j || !j.prep || j.prep.pronto) return;
+    while (j.cartas.length >= 5) {
+      const idx = trios(j.cartas.length).find(tr => trocaValida(tr.map(i => j.cartas[i])));
+      if (!idx || this.prepTrocar(id, idx)) break;
+    }
     for (const [c, n] of Object.entries(j.prep.pend.cont)) {
       const seus = TERR_DO_CONT[c].filter(k => this.territorios[k].dono === id);
       this.prepPosicionar(id, seus[this.sortear(seus.length)], n);
@@ -332,11 +351,36 @@ class Partida {
       }
       delete j.prep;
     }
-    this.registrar('Todos terminaram: as peças foram reveladas! Agora valem os ataques.');
-    this.rodada = 2;
-    this.vez = 0;
-    while (this.atual.eliminado) this.vez++;
+    this.registrar('Todos terminaram: as peças foram reveladas! Agora cada um ataca na sua vez.');
+    if (this.rodada === 1) this.rodada = 2; // a rodada 1 é só a preparação
+    // rodízio: a cada rodada, quem começa a atacar é o próximo da ordem
+    const n = this.jogadores.length;
+    this.inicioRodada = ECON.rodizio ? (this.rodada - 2) % n : 0;
+    this.vez = this.inicioRodada;
+    while (this.atual.eliminado) this.vez = (this.vez + 1) % n;
     this.comecarTurno();
+  }
+
+  // troca de cartas durante a preparação: os soldados entram no rascunho
+  prepTrocar(id, idx) {
+    const e = this.validarPreparo(id); if (e) return e;
+    const j = this.jog(id);
+    if (!Array.isArray(idx) || idx.length !== 3) return 'Escolha 3 cartas';
+    idx = idx.map(i => inteiro(i, 0, j.cartas.length - 1));
+    if (idx.some(i => i === null) || new Set(idx).size !== 3) return 'Cartas inválidas';
+    const cartas = idx.map(i => j.cartas[i]);
+    if (!trocaValida(cartas)) return 'Essas cartas não formam uma troca (3 iguais ou 3 diferentes)';
+    const valor = valorTroca(this.trocas);
+    this.trocas++;
+    j.prep.pend.livre += valor;
+    const extras = [];
+    for (const c of cartas) {
+      if (c.terr && this.territorios[c.terr].dono === id) { this.addDe(j, c.terr).s += 2; extras.push(T[c.terr].nome); }
+    }
+    j.cartas = j.cartas.filter((_, i) => !idx.includes(i));
+    this.descarte.push(...cartas);
+    this.registrar(`${j.nome} trocou cartas por ${valor} soldados.`); // onde os +2 entraram fica em segredo
+    return null;
   }
 
   rendaDe(id) {
@@ -346,29 +390,16 @@ class Partida {
   }
 
   // ---------- turno ----------
+  // turno de cada um: só ataques e remanejamento (os soldados já entraram na preparação)
   comecarTurno() {
     const j = this.atual;
-    for (const t of Object.values(this.territorios)) {
-      t.fixS = 0; t.fixT = 0;
-      if (t.dono === j.id) t.tanqRod = 0;
-    }
-    const meus = this.meus(j.id);
-    this.pend = { livre: Math.max(3, Math.floor(meus.length / 2)), cont: {} };
-    for (const c of MAPA.CONTINENTES) if (this.controla(j.id, c.id)) this.pend.cont[c.id] = c.bonus;
-    let quarteis = 0;
-    for (const k of meus) {
-      const t = this.territorios[k];
-      if (t.c === 'quartel') { t.s++; quarteis++; }
-    }
-    const renda = this.rendaDe(j.id).total;
-    j.dinheiro += renda;
+    for (const t of Object.values(this.territorios)) { t.fixS = 0; t.fixT = 0; }
+    this.pend = { livre: 0, cont: {} };
     this.conquistou = false;
-    this.etapa = 'posicionar';
+    this.etapa = 'atacar';
     this.inicioTurno = Date.now();
     this.prazo = this.tempoTurno ? this.inicioTurno + this.tempoTurno * 1000 : null;
-    let txt = `Rodada ${this.rodada}: vez de ${j.nome}. Recebe ${this.pendTotal()} soldados e ${reais(renda)}`;
-    if (quarteis) txt += ` (+${quarteis} dos quartéis)`;
-    this.registrar(txt + '.');
+    this.registrar(`Rodada ${this.rodada}: vez de ${j.nome} atacar.`);
   }
 
   validarVez(id, etapa) {
@@ -396,6 +427,7 @@ class Partida {
   }
 
   trocar(id, idx) {
+    if (this.etapa === 'preparo' && this.fase === 'jogo') return this.prepTrocar(id, idx);
     const e = this.validarVez(id, 'posicionar'); if (e) return e;
     const j = this.atual;
     if (!Array.isArray(idx) || idx.length !== 3) return 'Escolha 3 cartas';
@@ -551,7 +583,12 @@ class Partida {
     const n = this.jogadores.length;
     do {
       this.vez = (this.vez + 1) % n;
-      if (this.vez === 0) this.rodada++;
+      if (this.vez === (this.inicioRodada || 0)) {
+        // todos já jogaram: nova rodada, começando pela preparação de todos ao mesmo tempo
+        this.rodada++;
+        this.comecarPreparo();
+        return;
+      }
     } while (this.atual.eliminado);
     this.comecarTurno();
   }

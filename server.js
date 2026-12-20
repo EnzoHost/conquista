@@ -257,7 +257,7 @@ function passoSala(sala, agora) {
     if (sala.avisoTempo !== chave) {
       sala.avisoTempo = chave;
       p.registrar(modo === 'terminar'
-        ? `O tempo de ${j.nome} acabou: o que faltava foi posicionado e a vez passou.`
+        ? `O tempo de ${j.nome} acabou: a vez passou.`
         : `${j.nome} saiu da partida: um robô está jogando por ${j.nome}.`);
     }
   }
