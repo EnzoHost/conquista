@@ -547,8 +547,8 @@ function painelVez() {
   if (S.etapa === 'posicionar') {
     const total = pendTotal();
     const conts = Object.entries(S.pend.cont).map(([c, n]) => `${n} só ${nomeContCom(c)}`);
-    h += `<div class="titulo-etapa">${S.simultaneo ? 'Rodada 1: todos jogam ao mesmo tempo' : 'Sua vez: posicionar e construir'}</div>`;
-    if (S.simultaneo) h += '<p class="sub">Ninguém ataca agora. Os outros não veem suas peças até todos clicarem em Pronto.</p>';
+    h += `<div class="titulo-etapa">${S.simultaneo ? `Rodada ${S.rodada}: todos posicionam ao mesmo tempo` : 'Sua vez: posicionar e construir'}</div>`;
+    if (S.simultaneo) h += (S.rodada === 1 ? '<p class="sub">Na 1ª rodada ninguém ataca. ' : '<p class="sub">') + 'Os outros não veem suas peças até todos clicarem em Pronto; depois cada um ataca na sua vez.</p>';
     h += `<p>Soldados para posicionar: <b>${total}</b>${conts.length ? ` <span class="sub">(${conts.join(', ')})</span>` : ''}</p>`;
     h += `<p class="sub">Dinheiro: <b style="color:var(--texto)">${reais(me.dinheiro)}</b></p>`;
     if (S.eu.cartas.length >= 5) h += `<p class="erro">Você tem ${S.eu.cartas.length} cartas: troque antes de posicionar.</p>`;
@@ -620,7 +620,7 @@ function renderPainel() {
     else if (S.simultaneo) {
       const falta = S.simultaneo.aguardando.map(id => `<span style="color:${jogador(id).cor}">${esc(jogador(id).nome)}</span>`).join(', ');
       h += bloco('', `<div class="titulo-etapa">Pronto! Esperando os outros</div><p>Faltam: ${falta}</p>` +
-        '<p class="sub">Quando todos terminarem, as peças de todo mundo aparecem juntas e começa a rodada 2, com ataques.</p>');
+        '<p class="sub">Quando todos terminarem, as peças de todo mundo aparecem juntas e cada um ataca na sua vez.</p>');
     } else {
       const v = jogador(S.vez);
       h += bloco('', `<div class="titulo-etapa">Vez de <span style="color:${v.cor}">${esc(v.nome)}</span></div>` +
@@ -1037,10 +1037,10 @@ $('#btn-rastro').onclick = () => {
 const PASSOS_TUTORIAL = [
   ['Bem-vindo ao Conquista', `<p>Cada jogador tem um <b>objetivo secreto</b> (você escolhe 1 entre 3). Vence quem cumprir o seu primeiro.</p>
     <p>Os objetivos são: dominar continentes, ter muitos territórios, ter territórios bem defendidos ou eliminar um jogador.</p>`],
-  ['Seu turno tem 3 etapas', `<ol><li><b>Posicionar:</b> coloque os soldados que recebeu, troque cartas e gaste dinheiro em construções e tanques.</li>
-    <li><b>Atacar:</b> ataque territórios vizinhos quantas vezes quiser. (Na 1ª rodada todos posicionam juntos, em segredo, e ninguém ataca.)</li>
-    <li><b>Mover:</b> no fim, cada tropa pode andar 1 vez para um vizinho seu.</li></ol>
-    <p>O relógio <b>⏱</b> no alto mostra quanto tempo falta. Se acabar, o jogo termina de posicionar por você e passa a vez.</p>`],
+  ['Como é uma rodada', `<ol><li><b>Posicionar (todos juntos):</b> no começo de cada rodada, todos ao mesmo tempo colocam os soldados que receberam, trocam cartas e gastam dinheiro em construções e tanques. Ninguém vê as peças dos outros até todos clicarem em <b>Pronto</b>.</li>
+    <li><b>Atacar (na sua vez):</b> depois, um de cada vez, ataque territórios vizinhos quantas vezes quiser. (Na 1ª rodada ninguém ataca.)</li>
+    <li><b>Mover:</b> no fim da sua vez, cada tropa pode andar 1 vez para um vizinho seu.</li></ol>
+    <p>O relógio <b>⏱</b> no alto mostra quanto tempo falta. Se acabar, o jogo termina de posicionar por você ou passa a sua vez.</p>`],
   ['Combate: o dado multiplica', `<p><b>Força = dado × pontos de tropa.</b> Soldado vale 1 ponto, tanque vale 2. O dado tem as faces 2, 3, 3, 4, 4, 5.</p>
     <p>Quem tiver mais força vence (empate é da defesa). Quem perde perde todas as tropas da batalha; quem vence perde metade dos pontos do perdedor.</p>
     <p class="sub">Exemplo: 6 contra 3 vence quase sempre. Atacar com o dobro de tropas é o caminho seguro.</p>`],
