@@ -126,6 +126,32 @@ h3 { margin: 16px 0 8px; font-size: 15px; }
 #rastro .seta path { fill: none; stroke-width: 3.5; stroke-linecap: round; opacity: .95; filter: drop-shadow(0 0 2px #000); }
 #rastro .seta.falhou path { stroke-dasharray: 7 6; opacity: .75; }
 #rastro .seta polygon { filter: drop-shadow(0 0 2px #000); }
+/* o que mudou, ao vivo */
+#efeitos { pointer-events: none; }
+#efeitos .seta path { fill: none; stroke-width: 4.5; stroke-linecap: round; filter: drop-shadow(0 0 3px #000); }
+#efeitos .seta.falhou path { stroke-dasharray: 7 6; }
+#efeitos .seta.viva { animation: some 3.2s ease-in forwards; }
+#efeitos .seta.viva path { stroke-dasharray: 400; stroke-dashoffset: 400; animation: tracar .45s ease-out forwards; }
+#efeitos .seta.viva.falhou path { stroke-dasharray: 7 6; stroke-dashoffset: 0; animation: none; }
+@keyframes tracar { to { stroke-dashoffset: 0; } }
+@keyframes some { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+#mapa #efeitos .xis { font-size: 17px; font-weight: 900; fill: #FF6B6B; paint-order: stroke; stroke: #0F1C28; stroke-width: 3px; text-anchor: middle; }
+#mapa .sobe { font-size: 17px; font-weight: 900; text-anchor: middle; paint-order: stroke; stroke: #0B1620; stroke-width: 4px;
+  animation-name: sobe; animation-timing-function: ease-out; animation-fill-mode: forwards; }
+#mapa .sobe.mais { fill: #7CF29A; } #mapa .sobe.menos { fill: #FF7B7B; } #mapa .sobe.nova { fill: #FFD166; }
+@keyframes sobe { 0% { opacity: 0; transform: translateY(6px); } 8% { opacity: 1; transform: translateY(0); } 75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-12px); } }
+#mapa .onda { fill: none; stroke-width: 4; animation-name: onda; animation-timing-function: ease-out; animation-fill-mode: forwards;
+  transform-box: fill-box; transform-origin: center; }
+@keyframes onda { 0% { opacity: 1; transform: scale(1); } 30% { opacity: .9; transform: scale(1.9); } 100% { opacity: 0; transform: scale(1.3); } }
+/* peças de quem está jogando agora */
+#mapa .davez { fill: none; stroke-width: 3; animation: davez 1.6s ease-in-out infinite; }
+@keyframes davez { 50% { stroke-opacity: .25; } }
+/* faixa: de quem é a vez */
+#faixa { position: absolute; left: 10px; top: 10px; z-index: 2; display: flex; align-items: center; gap: 6px;
+  background: #0B1620E6; border: 1px solid var(--borda); border-radius: 999px; padding: 5px 12px; font-size: 13px; pointer-events: none; }
+#faixa .bola, #toast .bola { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+#toast { z-index: 3; top: 50px; }
+@media (max-width: 599px) { #faixa { font-size: 12px; padding: 4px 10px; } #mapa .sobe { font-size: 21px; } #toast { font-size: 13px; } }
 #mapa #rastro .xis { font-size: 15px; font-weight: 900; fill: #FF6B6B; paint-order: stroke; stroke: #0F1C28; stroke-width: 3px; }
 
 /* tutorial */

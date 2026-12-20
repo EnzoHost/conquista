@@ -66,6 +66,7 @@ function conectar() {
       S = m.s;
       sonsDoEstado(antes, S);
       render();
+      efeitosDoEstado(antes, S);
     } else if (m.t === 'copia') {
       guardarCopia(m);
     } else if (m.t === 'erro') {
@@ -249,7 +250,7 @@ function montarMapa() {
   }
   h += '</g>';
   for (const t of TERRITORIOS) h += `<text class="rotulo" x="${t.x}" y="${t.y + 26}">${esc(t.curto)}</text>`;
-  h += '<g id="rastro"></g><g id="nos"></g>';
+  h += '<g id="rastro"></g><g id="nos"></g><g id="efeitos"></g>';
   svg.innerHTML = h;
   vb = vistaInicial();
   aplicarVB();
@@ -279,6 +280,7 @@ function alvosValidos() {
 
 function renderTerritorios() {
   const alvos = alvosValidos();
+  const vezDeOutro = S.fase === 'jogo' && !S.simultaneo && S.vez && S.vez !== eu.id;
   let h = '', contornos = '';
   for (const t of TERRITORIOS) {
     const e = S.territorios[t.id];
@@ -291,6 +293,8 @@ function renderTerritorios() {
     else if (alvos.has(t.id)) contornos += `<path d="${t.forma}" class="alvo"/>`;
     // marcador: sombra, disco na cor do dono, anel claro, brilho e o número de soldados
     h += `<g data-t="${t.id}" class="marcador"><circle cx="${t.x}" cy="${t.y}" r="20" fill="transparent"/>`;
+    // peças de quem está jogando agora (vez de outra pessoa): anel pulsando na cor dele
+    if (vezDeOutro && e.dono === S.vez) h += `<circle class="davez" cx="${t.x}" cy="${t.y}" r="18" stroke="${cor}"/>`;
     h += `<circle cx="${t.x + 1.2}" cy="${t.y + 2}" r="14.5" fill="#000" fill-opacity=".45"/>`;
     h += `<circle cx="${t.x}" cy="${t.y}" r="14" fill="${cor}" stroke="#0F1C28" stroke-width="2"/>`;
     h += `<circle cx="${t.x}" cy="${t.y}" r="11.2" fill="none" stroke="#FFFFFF" stroke-opacity=".45" stroke-width="1"/>`;
@@ -467,6 +471,7 @@ function render() {
   renderBatalha();
   renderRodape();
   renderRastro();
+  renderFaixa();
   if (!localStorage.getItem('conquista-tutorial') && $('#tutorial').classList.contains('escondida') && !render.tutorialVisto) {
     render.tutorialVisto = true;
     mostrarTutorial(0);
@@ -973,6 +978,99 @@ function sonsDoEstado(antes, agora) {
   else if (novas.length) Som.tocar('msg');
 }
 
+// Seta curva de um território a outro (ataque). ok=false: tracejada com ✕ na ponta.
+function setaSVG(de, para, cor, ok, extra = '') {
+  const A = TT[de], B = TT[para];
+  const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2, dx = B.x - A.x, dy = B.y - A.y;
+  const cx = mx - dy * 0.18, cy = my + dx * 0.18;
+  // a ponta para antes do marcador do alvo
+  const ux = (B.x - cx), uy = (B.y - cy), ul = Math.hypot(ux, uy) || 1;
+  const ex = B.x - ux / ul * 17, ey = B.y - uy / ul * 17;
+  const ang = Math.atan2(uy, ux), s = 9;
+  const p1 = `${(ex - Math.cos(ang - 0.45) * s).toFixed(1)},${(ey - Math.sin(ang - 0.45) * s).toFixed(1)}`;
+  const p2 = `${(ex - Math.cos(ang + 0.45) * s).toFixed(1)},${(ey - Math.sin(ang + 0.45) * s).toFixed(1)}`;
+  return `<g class="seta${ok ? '' : ' falhou'}${extra ? ' ' + extra : ''}"><path d="M${A.x},${A.y}Q${cx.toFixed(1)},${cy.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}" stroke="${cor}"/>` +
+    `<polygon points="${ex.toFixed(1)},${ey.toFixed(1)} ${p1} ${p2}" fill="${cor}"/>` +
+    (ok ? '' : `<text x="${ex.toFixed(1)}" y="${(ey - 10).toFixed(1)}" class="xis">✕</text>`) + '</g>';
+}
+
+// ---------- o que mudou no mapa, ao vivo ----------
+// Compara o estado novo com o anterior e mostra por alguns segundos: números que sobem
+// (+3, −2, +1 tanque, +Banco), um anel na cor do novo dono quando um território muda de mão
+// e a seta do ataque que acabou de acontecer. Quando as peças são reveladas, fica mais tempo.
+const CURTO_CONSTR = { quartel: 'Quartel', banco: 'Banco', fabrica: 'Fábrica' };
+function efeitosDoEstado(antes, agora) {
+  const g = document.getElementById('efeitos');
+  if (!g || !antes || !eu || !antes.territorios || !agora.territorios || agora.fase === 'lobby') return;
+  if (antes.fase !== 'jogo' && agora.fase !== 'jogo') return;
+  const revelou = !!antes.simultaneo && !agora.simultaneo;
+  const dur = revelou ? 7000 : 3200;
+  const corDe = id => { const j = id && agora.jogadores.find(x => x.id === id); return j ? j.cor : '#8A8F98'; };
+  let h = '';
+  const resumo = {}; // na revelação: o que cada um colocou
+  const b = agora.batalha;
+  if (b && b.de && (!antes.batalha || b.seq > antes.batalha.seq)) h += setaSVG(b.de, b.para, corDe(b.atacante), b.vence === 'ataque', 'viva');
+  for (const t of TERRITORIOS) {
+    const a = antes.territorios[t.id], n = agora.territorios[t.id];
+    if (!a || !n) continue;
+    const linhas = [];
+    if (n.dono !== a.dono) {
+      h += `<circle class="onda" cx="${t.x}" cy="${t.y}" r="16" stroke="${corDe(n.dono)}" style="animation-duration:${dur}ms"/>`;
+      linhas.push(['nova', n.dono === eu.id ? 'Conquistado!' : 'Conquistado']);
+    } else {
+      const ds = n.s - a.s, dt = n.t - a.t;
+      const pts = ds + 2 * dt;
+      const txt = [ds ? (ds > 0 ? '+' : '−') + Math.abs(ds) : '', dt ? (dt > 0 ? '+' : '−') + Math.abs(dt) + ' tq' : ''].filter(Boolean).join(' ');
+      if (txt) linhas.push([pts >= 0 ? 'mais' : 'menos', txt]);
+      if (revelou && n.dono && n.dono !== eu.id && (ds > 0 || dt > 0)) {
+        const r = resumo[n.dono] || (resumo[n.dono] = { s: 0, t: 0, c: [] });
+        r.s += Math.max(0, ds); r.t += Math.max(0, dt);
+      }
+    }
+    if (n.c && n.c !== a.c && n.dono === a.dono) {
+      linhas.push(['nova', '+' + CURTO_CONSTR[n.c]]);
+      if (revelou && n.dono !== eu.id) (resumo[n.dono] || (resumo[n.dono] = { s: 0, t: 0, c: [] })).c.push(CURTO_CONSTR[n.c]);
+    }
+    linhas.forEach(([cls, txt], i) => {
+      h += `<text class="sobe ${cls}" x="${t.x}" y="${t.y - 22 - i * 15}" style="animation-duration:${dur}ms">${esc(txt)}</text>`;
+    });
+  }
+  if (h) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    el.innerHTML = h;
+    g.appendChild(el);
+    setTimeout(() => el.remove(), dur + 100);
+  }
+  if (revelou) {
+    const linhas = Object.entries(resumo).map(([id, r]) => {
+      const j = agora.jogadores.find(x => x.id === id);
+      const partes = [r.s ? `+${r.s} soldados` : '', r.t ? `+${r.t} tanques` : '', ...r.c].filter(Boolean).join(', ');
+      return `<div><span class="bola" style="background:${j.cor}"></span>${esc(j.nome)}: ${esc(partes)}</div>`;
+    });
+    const t = $('#toast');
+    t.innerHTML = `<div class="grande">Peças reveladas!</div>${linhas.join('')}<div class="sub" style="margin:4px 0 0">Os números verdes no mapa mostram onde cada um colocou.</div>`;
+    t.classList.remove('escondida');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.add('escondida'), 6500);
+  }
+}
+
+// Faixa no canto do mapa: quem está jogando agora e o que está fazendo
+function renderFaixa() {
+  const el = $('#faixa');
+  if (!el) return;
+  let h = '';
+  if (S.fase === 'jogo' && S.simultaneo) {
+    const n = S.simultaneo.aguardando.length;
+    h = `<b>Preparação</b> · todos posicionam juntos${n ? ` · falta${n > 1 ? 'm' : ''} ${n}` : ''}`;
+  } else if (S.fase === 'jogo' && S.vez) {
+    const v = jogador(S.vez), eu_ = S.vez === eu.id;
+    h = `<span class="bola" style="background:${v.cor}"></span><b>${eu_ ? 'Sua vez' : 'Vez de ' + esc(v.nome)}</b> · ${S.etapa === 'remanejar' ? 'movendo tropas' : 'atacando'}`;
+  }
+  el.innerHTML = h;
+  el.classList.toggle('escondida', !h);
+}
+
 // ---------- últimas jogadas no mapa ----------
 // Mostra as setas dos ataques (e trocas) feitos desde que a sua última vez terminou.
 const rastro = { ver: false, chave: () => 'conquista-marco-' + (eu && eu.sala), vezAnterior: null };
@@ -1007,19 +1105,7 @@ function renderRastro() {
     const quem = jogador(ev.j), cor = quem ? quem.cor : '#fff';
     const B = TT[ev.para];
     if (ev.tipo === 'ataque') {
-      const A = TT[ev.de];
-      const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2, dx = B.x - A.x, dy = B.y - A.y, len = Math.hypot(dx, dy) || 1;
-      const cx = mx - dy * 0.18, cy = my + dx * 0.18;
-      // a ponta para antes do marcador do alvo
-      const ux = (B.x - cx), uy = (B.y - cy), ul = Math.hypot(ux, uy) || 1;
-      const ex = B.x - ux / ul * 17, ey = B.y - uy / ul * 17;
-      const ang = Math.atan2(uy, ux), s = 9;
-      const p1 = `${(ex - Math.cos(ang - 0.45) * s).toFixed(1)},${(ey - Math.sin(ang - 0.45) * s).toFixed(1)}`;
-      const p2 = `${(ex - Math.cos(ang + 0.45) * s).toFixed(1)},${(ey - Math.sin(ang + 0.45) * s).toFixed(1)}`;
-      h += `<g class="seta${ev.ok ? '' : ' falhou'}"><path d="M${A.x},${A.y}Q${cx.toFixed(1)},${cy.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}" stroke="${cor}"/>` +
-        `<polygon points="${ex.toFixed(1)},${ey.toFixed(1)} ${p1} ${p2}" fill="${cor}"/>` +
-        (ev.ok ? '' : `<text x="${ex.toFixed(1)}" y="${(ey - 10).toFixed(1)}" class="xis">✕</text>`) + '</g>';
-      void len;
+      h += setaSVG(ev.de, ev.para, cor, ev.ok);
     } else if (ev.tipo === 'troca') {
       h += `<g class="seta"><circle cx="${B.x}" cy="${B.y}" r="21" fill="none" stroke="${cor}" stroke-width="3" stroke-dasharray="4 3"/>` +
         `<text x="${B.x}" y="${B.y - 24}" class="xis" style="fill:${cor}">⇄</text></g>`;
